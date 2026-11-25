@@ -226,6 +226,7 @@ LRESULT OverlayWindow::HandlePanelMessage(UINT msg, WPARAM wParam, LPARAM lParam
     case WM_LBUTTONDOWN: {
         float x = static_cast<float>(GET_X_LPARAM(lParam));
         float y = static_cast<float>(GET_Y_LPARAM(lParam));
+        ForceFocus(hwnd_);
 
         if (settingsOpen_) {
             if (!PtInRectF(settingsPanelRect_, x, y)) {
@@ -260,6 +261,13 @@ LRESULT OverlayWindow::HandlePanelMessage(UINT msg, WPARAM wParam, LPARAM lParam
             return 0;
         }
 
+        // Arama önce — ikon hit-test arama alanını yutmasın
+        if (HitTestSearch(x, y)) {
+            searchFocused_ = true;
+            InvalidateRect(hwnd_, nullptr, FALSE);
+            return 0;
+        }
+
         if (HitTestSettingsButton(x, y)) {
             OpenSettings();
             return 0;
@@ -276,12 +284,6 @@ LRESULT OverlayWindow::HandlePanelMessage(UINT msg, WPARAM wParam, LPARAM lParam
                     return 0;
                 }
             }
-            return 0;
-        }
-        if (HitTestSearch(x, y)) {
-            searchFocused_ = true;
-            ForceFocus(hwnd_);
-            InvalidateRect(hwnd_, nullptr, FALSE);
             return 0;
         }
         if (HitTestAddButton(x, y)) {
@@ -991,21 +993,22 @@ void OverlayWindow::Layout() {
     gridRect_ = D2D1::RectF(48.f, searchRect_.bottom + 28.f, w - 48.f, h - 48.f);
     settingsBtnRect_ = D2D1::RectF(w - 88.f, 18.f, w - 24.f, 48.f);
 
-    // Ayarlar paneli — satır satır form
-    float settingsW = (std::min)(480.f, w * 0.72f);
-    float settingsH = 360.f;
+    // Ayarlar paneli — Render ile aynı geometri
+    float settingsW = (std::min)(420.f, w * 0.7f);
+    float settingsH = 340.f;
     settingsPanelRect_ = D2D1::RectF((w - settingsW) * 0.5f, (h - settingsH) * 0.5f, (w + settingsW) * 0.5f,
                                      (h + settingsH) * 0.5f);
-    float left = settingsPanelRect_.left + 32.f;
-    float right = settingsPanelRect_.right - 32.f;
-    float rowH = 48.f;
-    float y0 = settingsPanelRect_.top + 72.f;
-    settingsCornerRect_ = D2D1::RectF(right - 168.f, y0, right, y0 + 36.f);
-    settingsIconMinusRect_ = D2D1::RectF(right - 168.f, y0 + rowH, right - 124.f, y0 + rowH + 36.f);
-    settingsIconPlusRect_ = D2D1::RectF(right - 44.f, y0 + rowH, right, y0 + rowH + 36.f);
-    settingsOpenIniRect_ = D2D1::RectF(left, y0 + rowH * 2 + 16.f, right, y0 + rowH * 2 + 52.f);
-    settingsCloseRect_ = D2D1::RectF(right - 110.f, settingsPanelRect_.bottom - 58.f, right,
-                                     settingsPanelRect_.bottom - 26.f);
+    float sLeft = settingsPanelRect_.left + 28.f;
+    float sRight = settingsPanelRect_.right - 28.f;
+    float sy = settingsPanelRect_.top + 76.f;
+    settingsCornerRect_ = D2D1::RectF(sRight - 160.f, sy + 2.f, sRight, sy + 38.f);
+    sy += 52.f;
+    settingsIconMinusRect_ = D2D1::RectF(sRight - 160.f, sy + 2.f, sRight - 116.f, sy + 38.f);
+    settingsIconPlusRect_ = D2D1::RectF(sRight - 44.f, sy + 2.f, sRight, sy + 38.f);
+    sy += 52.f + 56.f;
+    settingsOpenIniRect_ = D2D1::RectF(sLeft, sy, sRight, sy + 40.f);
+    settingsCloseRect_ = D2D1::RectF(sRight - 100.f, settingsPanelRect_.bottom - 52.f, sRight,
+                                     settingsPanelRect_.bottom - 20.f);
 
     int cols = (std::max)(1, config_.ui.columns);
     int rows = (std::max)(1, config_.ui.rows);
@@ -1076,7 +1079,15 @@ int OverlayWindow::HitTestPageDot(float x, float y) {
     return -1;
 }
 
-bool OverlayWindow::HitTestSearch(float x, float y) const { return PtInRectF(searchRect_, x, y); }
+bool OverlayWindow::HitTestSearch(float x, float y) const {
+    // Görsel kutudan biraz geniş hit alanı (tıklama kaçmasın)
+    D2D1_RECT_F r = searchRect_;
+    r.left -= 12.f;
+    r.right += 12.f;
+    r.top -= 10.f;
+    r.bottom += 10.f;
+    return PtInRectF(r, x, y);
+}
 bool OverlayWindow::HitTestAddButton(float x, float y) const { return PtInRectF(addButtonRect_, x, y); }
 
 void OverlayWindow::Render() {
@@ -1117,17 +1128,28 @@ void OverlayWindow::Render() {
         if (fontHint_) fontHint_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
     }
 
-    brushSearchBg_->SetOpacity(searchFocused_ ? 1.f : 0.85f);
+    brushSearchBg_->SetOpacity(1.f);
     rt_->FillRoundedRectangle(D2D1::RoundedRect(searchRect_, 20.f, 20.f), brushSearchBg_.Get());
-    brushDim_->SetOpacity(0.7f);
-    rt_->DrawRoundedRectangle(D2D1::RoundedRect(searchRect_, 20.f, 20.f), brushDim_.Get(), 1.f);
+    if (searchFocused_) {
+        brushAccent_->SetOpacity(0.9f);
+        rt_->DrawRoundedRectangle(D2D1::RoundedRect(searchRect_, 20.f, 20.f), brushAccent_.Get(), 2.f);
+    } else {
+        brushDim_->SetOpacity(0.55f);
+        rt_->DrawRoundedRectangle(D2D1::RoundedRect(searchRect_, 20.f, 20.f), brushDim_.Get(), 1.f);
+    }
 
     std::wstring searchText = query_.empty() ? L"Uygulama ara…" : query_;
-    brushText_->SetOpacity(query_.empty() ? 0.5f : 0.95f);
+    if (searchFocused_ && !query_.empty()) searchText.push_back(L'|');
+    else if (searchFocused_ && query_.empty()) searchText = L"|";
+    brushText_->SetOpacity(query_.empty() && !(searchFocused_ && query_.empty()) ? 0.5f : 0.95f);
+    if (searchFocused_ && query_.empty()) brushText_->SetOpacity(0.85f);
     rt_->DrawTextW(searchText.c_str(), static_cast<UINT32>(searchText.size()), fontSearch_.Get(),
                    D2D1::RectF(searchRect_.left + 16.f, searchRect_.top, searchRect_.right - 16.f, searchRect_.bottom),
                    brushText_.Get());
 
+    if (settingsOpen_) {
+        // Ayarlar açıkken grid çizme — alttan taşmasın
+    } else {
     float pageWidth = gridRect_.right - gridRect_.left + 32.f;
     for (auto* item : filtered_) {
         if (item->pageIndex < currentPage_ - 1 || item->pageIndex > currentPage_ + 1) continue;
@@ -1181,7 +1203,7 @@ void OverlayWindow::Render() {
                        brushText_.Get());
     }
 
-    if (pageCount_ > 1 && !openFolder_ && !settingsOpen_) {
+    if (pageCount_ > 1 && !openFolder_) {
         float spacing = 14.f;
         float total = (pageCount_ - 1) * spacing;
         float startX = (w - total) * 0.5f;
@@ -1191,63 +1213,79 @@ void OverlayWindow::Render() {
             rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(startX + i * spacing, h - 22.f), r, r), brushText_.Get());
         }
     }
+    }  // !settingsOpen_
 
     if (settingsOpen_) {
-        brushPanel_->SetOpacity(0.25f);
-        rt_->FillRectangle(D2D1::RectF(0, 0, w, h), brushPanel_.Get());
-        brushPanel_->SetOpacity(1.f);
-        rt_->FillRoundedRectangle(D2D1::RoundedRect(settingsPanelRect_, 18.f, 18.f), brushPanel_.Get());
+        // Opak kart — alttaki ikonlar görünmesin
+        ComPtr<ID2D1SolidColorBrush> settingsBg;
+        D2D1_COLOR_F bg = theme_.dark ? D2D1::ColorF(0.11f, 0.12f, 0.15f, 0.97f)
+                                      : D2D1::ColorF(0.99f, 0.99f, 1.f, 0.97f);
+        rt_->CreateSolidColorBrush(bg, &settingsBg);
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(settingsPanelRect_, 16.f, 16.f), settingsBg.Get());
+        brushDim_->SetOpacity(0.35f);
+        rt_->DrawRoundedRectangle(D2D1::RoundedRect(settingsPanelRect_, 16.f, 16.f), brushDim_.Get(), 1.f);
 
-        float left = settingsPanelRect_.left + 32.f;
-        float y0 = settingsPanelRect_.top + 72.f;
-        float rowH = 48.f;
+        float left = settingsPanelRect_.left + 28.f;
+        float right = settingsPanelRect_.right - 28.f;
+        float y = settingsPanelRect_.top + 28.f;
 
         brushText_->SetOpacity(0.96f);
+        if (fontTitle_) fontTitle_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
         const wchar_t* stitle = L"Ayarlar";
         rt_->DrawTextW(stitle, static_cast<UINT32>(wcslen(stitle)), fontTitle_.Get(),
-                       D2D1::RectF(left, settingsPanelRect_.top + 22.f, settingsPanelRect_.right - 32.f,
-                                   settingsPanelRect_.top + 56.f),
-                       brushText_.Get());
+                       D2D1::RectF(left, y, right, y + 32.f), brushText_.Get());
+        y += 48.f;
 
+        auto drawLabel = [&](float ly, const wchar_t* text) {
+            brushDim_->SetOpacity(1.f);
+            if (fontHint_) {
+                fontHint_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+                fontHint_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            }
+            rt_->DrawTextW(text, static_cast<UINT32>(wcslen(text)), fontHint_.Get(),
+                           D2D1::RectF(left, ly, left + 140.f, ly + 40.f), brushDim_.Get());
+        };
         auto drawChip = [&](const D2D1_RECT_F& r, const std::wstring& label) {
             bool hover = PtInRectF(r, mx, my);
-            brushSearchBg_->SetOpacity(hover ? 1.f : 0.8f);
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(r, 10.f, 10.f), brushSearchBg_.Get());
+            ComPtr<ID2D1SolidColorBrush> chip;
+            D2D1_COLOR_F c = theme_.dark ? D2D1::ColorF(1, 1, 1, hover ? 0.16f : 0.10f)
+                                         : D2D1::ColorF(0, 0, 0, hover ? 0.10f : 0.06f);
+            rt_->CreateSolidColorBrush(c, &chip);
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(r, 10.f, 10.f), chip.Get());
             brushText_->SetOpacity(0.95f);
-            if (fontHint_) fontHint_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-            if (fontHint_) fontHint_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            if (fontHint_) {
+                fontHint_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                fontHint_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            }
             rt_->DrawTextW(label.c_str(), static_cast<UINT32>(label.size()), fontHint_.Get(), r, brushText_.Get());
         };
 
-        auto drawRowLabel = [&](float y, const wchar_t* label) {
-            brushDim_->SetOpacity(1.f);
-            if (fontHint_) fontHint_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-            if (fontHint_) fontHint_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            rt_->DrawTextW(label, static_cast<UINT32>(wcslen(label)), fontHint_.Get(),
-                           D2D1::RectF(left, y, left + 160.f, y + 36.f), brushDim_.Get());
-        };
-
-        drawRowLabel(y0, L"Hot corner");
+        drawLabel(y, L"Hot corner");
         drawChip(settingsCornerRect_, Config::CornerLabel(config_.hotCorner.corner));
+        y += 52.f;
 
-        drawRowLabel(y0 + rowH, L"Simge boyutu");
+        drawLabel(y, L"Simge boyutu");
         drawChip(settingsIconMinusRect_, L"−");
         drawChip(settingsIconPlusRect_, L"+");
-        std::wstring isize = std::to_wstring(config_.ui.iconSize) + L" px";
-        brushText_->SetOpacity(0.9f);
-        if (fontHint_) fontHint_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-        rt_->DrawTextW(isize.c_str(), static_cast<UINT32>(isize.size()), fontHint_.Get(),
-                       D2D1::RectF(settingsIconMinusRect_.right + 4.f, settingsIconMinusRect_.top,
-                                   settingsIconPlusRect_.left - 4.f, settingsIconMinusRect_.bottom),
-                       brushText_.Get());
+        {
+            std::wstring isize = std::to_wstring(config_.ui.iconSize) + L" px";
+            brushText_->SetOpacity(0.9f);
+            if (fontHint_) fontHint_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            rt_->DrawTextW(isize.c_str(), static_cast<UINT32>(isize.size()), fontHint_.Get(),
+                           D2D1::RectF(settingsIconMinusRect_.right + 4.f, settingsIconMinusRect_.top,
+                                       settingsIconPlusRect_.left - 4.f, settingsIconMinusRect_.bottom),
+                           brushText_.Get());
+        }
+        y += 52.f;
 
-        drawRowLabel(y0 + rowH * 2, L"Spotlight");
-        std::wstring hk = Config::HotkeyLabel(config_.spotlightHotkey);
-        brushText_->SetOpacity(0.85f);
-        if (fontHint_) fontHint_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-        rt_->DrawTextW(hk.c_str(), static_cast<UINT32>(hk.size()), fontHint_.Get(),
-                       D2D1::RectF(left + 160.f, y0 + rowH * 2, settingsPanelRect_.right - 32.f, y0 + rowH * 2 + 36.f),
-                       brushText_.Get());
+        drawLabel(y, L"Spotlight");
+        {
+            std::wstring hk = Config::HotkeyLabel(config_.spotlightHotkey);
+            brushText_->SetOpacity(0.9f);
+            if (fontHint_) fontHint_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+            rt_->DrawTextW(hk.c_str(), static_cast<UINT32>(hk.size()), fontHint_.Get(),
+                           D2D1::RectF(left + 140.f, y, right, y + 40.f), brushText_.Get());
+        }
 
         drawChip(settingsOpenIniRect_, L"config.ini dosyasını düzenle…");
         drawChip(settingsCloseRect_, L"Tamam");
