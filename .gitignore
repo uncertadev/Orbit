@@ -1,0 +1,16 @@
+/build/
+/out/
+/cmake-build-*/
+/.vs/
+/*.user
+/*.suo
+/CMakeSettings.json
+*.aps
+*.pdb
+*.ilk
+*.obj
+*.exe
+!docs/**
+.DS_Store
+Thumbs.db
+screenshots/*.mp4
