@@ -25,6 +25,7 @@ public:
     static constexpr UINT kHotkeyId = 1;
     static constexpr UINT kTrayId = 1;
     static constexpr UINT kTimerHotCorner = 2;
+    static constexpr UINT kTimerUnsuppress = 3;
     static constexpr UINT WM_TRAY = WM_APP + 1;
 
 private:

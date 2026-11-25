@@ -152,6 +152,17 @@ LRESULT OverlayWindow::HandlePanelMessage(UINT msg, WPARAM wParam, LPARAM lParam
         RemoveTrayIcon();
         PostQuitMessage(0);
         return 0;
+    case WM_NCHITTEST: {
+        // Acrylic / şeffaf cam tıklamayı alta (backdrop) geçirmesin
+        POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+        ScreenToClient(hwnd_, &pt);
+        RECT rc{};
+        GetClientRect(hwnd_, &rc);
+        if (pt.x >= rc.left && pt.x < rc.right && pt.y >= rc.top && pt.y < rc.bottom) {
+            return HTCLIENT;
+        }
+        return HTTRANSPARENT;
+    }
     case WM_SETTINGCHANGE:
         if (lParam && wcscmp(reinterpret_cast<LPCWSTR>(lParam), L"ImmersiveColorSet") == 0) {
             RefreshTheme();
@@ -161,6 +172,11 @@ LRESULT OverlayWindow::HandlePanelMessage(UINT msg, WPARAM wParam, LPARAM lParam
         if (wParam == kHotkeyId) ShowSpotlight();
         return 0;
     case WM_TIMER:
+        if (wParam == kTimerUnsuppress) {
+            KillTimer(hwnd_, kTimerUnsuppress);
+            suppressBackdropClose_ = false;
+            return 0;
+        }
         if (wParam == kTimerHotCorner) {
             // LaunchPad açıkken de dinle — köşeye tekrar gelince kapansın
             if (!spotlight_.IsVisible() && !suppressBackdropClose_) hotCorner_.OnTimer();
@@ -346,7 +362,6 @@ void OverlayWindow::ShowLauncher() {
     int x = monRc.left + ((monRc.right - monRc.left) - panelW) / 2;
     int y = monRc.top + ((monRc.bottom - monRc.top) - panelH) / 2;
 
-    SetWindowPos(hwnd_, HWND_TOPMOST, x, y, panelW, panelH, SWP_SHOWWINDOW);
     EnableGlassEffect(hwnd_, theme_);
     DragAcceptFiles(hwnd_, TRUE);
 
@@ -361,7 +376,8 @@ void OverlayWindow::ShowLauncher() {
     ApplyThemeBrushes();
     Layout();
     ShowWindow(hwndBackdrop_, SW_SHOWNA);
-    ShowWindow(hwnd_, SW_SHOW);
+    // Panel backdrop'un üstünde olmalı
+    SetWindowPos(hwnd_, HWND_TOPMOST, x, y, panelW, panelH, SWP_SHOWWINDOW);
     SetForegroundWindow(hwnd_);
     SetFocus(hwnd_);
     InvalidateRect(hwnd_, nullptr, FALSE);
@@ -433,10 +449,12 @@ void OverlayWindow::ShowTrayMenu() {
     AppendMenuW(menu, MF_STRING, 5, L"Varsayılan kısayollara sıfırla");
     AppendMenuW(menu, MF_STRING, 9, L"Çıkış");
 
+    suppressBackdropClose_ = true;
     SetForegroundWindow(hwnd_);
-    int cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, 0, hwnd_, nullptr);
+    int cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd_, nullptr);
     DestroyMenu(menu);
     PostMessageW(hwnd_, WM_NULL, 0, 0);
+    SetTimer(hwnd_, kTimerUnsuppress, 250, nullptr);
 
     if (cmd == 1) ShowLauncher();
     else if (cmd == 2) ShowSpotlight();
@@ -468,12 +486,17 @@ float OverlayWindow::IconSize() const {
 void OverlayWindow::ShowAddMenu() {
     POINT pt;
     GetCursorPos(&pt);
+    // TrackPopupMenu sonrası sahte tık backdrop'a düşmesin
+    suppressBackdropClose_ = true;
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING, 1, L"Uygulama / kısayol ekle…");
     AppendMenuW(menu, MF_STRING, 2, L"Klasör ekle…");
     AppendMenuW(menu, MF_STRING, 3, L"Grup oluştur…");
-    int cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, 0, hwnd_, nullptr);
+    SetForegroundWindow(hwnd_);
+    int cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd_, nullptr);
     DestroyMenu(menu);
+    PostMessageW(hwnd_, WM_NULL, 0, 0);
+    SetTimer(hwnd_, kTimerUnsuppress, 250, nullptr);
     if (cmd == 1) PromptAddShortcut();
     else if (cmd == 2) PromptAddFolder();
     else if (cmd == 3) PromptAddGroup();
@@ -501,8 +524,12 @@ void OverlayWindow::ShowItemContextMenu(AppItem* item, POINT screenPt) {
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, 3, L"Orbit'ten Kaldır");
 
-    int cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, screenPt.x, screenPt.y, 0, hwnd_, nullptr);
+    suppressBackdropClose_ = true;
+    SetForegroundWindow(hwnd_);
+    int cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, screenPt.x, screenPt.y, 0, hwnd_, nullptr);
     DestroyMenu(menu);
+    PostMessageW(hwnd_, WM_NULL, 0, 0);
+    SetTimer(hwnd_, kTimerUnsuppress, 250, nullptr);
 
     if (cmd == 1) LaunchItem(*item);
     else if (cmd == 2) RenameItem(item);
