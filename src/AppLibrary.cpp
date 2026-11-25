@@ -6,6 +6,7 @@
 
 #include <fstream>
 #include <sstream>
+#include <map>
 
 namespace orbit {
 namespace {
@@ -52,6 +53,23 @@ bool ResolveShortcut(const std::wstring& lnk, std::wstring& target, std::wstring
     return !target.empty();
 }
 
+std::wstring KnownFolderPath(REFKNOWNFOLDERID id) {
+    PWSTR p = nullptr;
+    std::wstring out;
+    if (SUCCEEDED(SHGetKnownFolderPath(id, 0, nullptr, &p)) && p) {
+        out = p;
+        CoTaskMemFree(p);
+    }
+    return out;
+}
+
+std::wstring Trim(std::wstring s) {
+    auto notSpace = [](wchar_t c) { return !iswspace(c); };
+    s.erase(s.begin(), std::find_if(s.begin(), s.end(), notSpace));
+    s.erase(std::find_if(s.rbegin(), s.rend(), notSpace).base(), s.end());
+    return s;
+}
+
 }  // namespace
 
 std::wstring AppLibrary::LibraryPath() {
@@ -68,39 +86,26 @@ AppItem AppLibrary::MakeDefault(std::wstring name, std::wstring target, std::wst
     return item;
 }
 
-std::wstring KnownFolderPath(REFKNOWNFOLDERID id) {
-    PWSTR p = nullptr;
-    std::wstring out;
-    if (SUCCEEDED(SHGetKnownFolderPath(id, 0, nullptr, &p)) && p) {
-        out = p;
-        CoTaskMemFree(p);
-    }
-    return out;
-}
-
 std::vector<AppItem> AppLibrary::DefaultItems() {
-    // Az ve tanıdık başlangıç kısayolları — gerisini kullanıcı ekler
     std::vector<AppItem> items;
     items.push_back(MakeDefault(L"Bilgisayarım", L"shell:MyComputerFolder"));
     {
         auto docs = KnownFolderPath(FOLDERID_Documents);
-        if (!docs.empty()) items.push_back(MakeDefault(L"Belgelerim", docs, docs));
-        else items.push_back(MakeDefault(L"Belgelerim", L"shell:Personal"));
+        items.push_back(MakeDefault(L"Belgelerim", docs.empty() ? L"shell:Personal" : docs,
+                                    docs.empty() ? L"" : docs));
     }
     {
         auto dl = KnownFolderPath(FOLDERID_Downloads);
-        if (!dl.empty()) items.push_back(MakeDefault(L"İndirilenler", dl, dl));
-        else items.push_back(MakeDefault(L"İndirilenler", L"shell:Downloads"));
+        items.push_back(MakeDefault(L"İndirilenler", dl.empty() ? L"shell:Downloads" : dl, dl.empty() ? L"" : dl));
     }
     {
         auto pics = KnownFolderPath(FOLDERID_Pictures);
-        if (!pics.empty()) items.push_back(MakeDefault(L"Resimler", pics, pics));
-        else items.push_back(MakeDefault(L"Resimler", L"shell:My Pictures"));
+        items.push_back(MakeDefault(L"Resimler", pics.empty() ? L"shell:My Pictures" : pics,
+                                    pics.empty() ? L"" : pics));
     }
     {
         auto desk = KnownFolderPath(FOLDERID_Desktop);
-        if (!desk.empty()) items.push_back(MakeDefault(L"Masaüstü", desk, desk));
-        else items.push_back(MakeDefault(L"Masaüstü", L"shell:Desktop"));
+        items.push_back(MakeDefault(L"Masaüstü", desk.empty() ? L"shell:Desktop" : desk, desk.empty() ? L"" : desk));
     }
     items.push_back(MakeDefault(L"Ayarlar", L"ms-settings:"));
     return items;
@@ -121,36 +126,95 @@ std::vector<AppItem> AppLibrary::LoadOrCreateDefaults() {
         return defaults;
     }
 
-    std::vector<AppItem> items;
+    struct Flat {
+        std::wstring kind;  // item|group or legacy
+        std::wstring name, target, icon, work, parent;
+        bool legacyFolder = false;
+    };
+    std::vector<Flat> flats;
+    bool v2 = false;
+
     std::wstring line;
     while (std::getline(in, line)) {
-        if (line.empty() || line[0] == L'#' || line[0] == L';') continue;
-
-        // name|target|icon|workdir|folder(0/1)
-        std::wstringstream ss(line);
-        std::wstring name, target, icon, work, folderFlag;
-        if (!std::getline(ss, name, L'|')) continue;
-        if (!std::getline(ss, target, L'|')) continue;
-        std::getline(ss, icon, L'|');
-        std::getline(ss, work, L'|');
-        std::getline(ss, folderFlag, L'|');
-
-        AppItem item;
-        item.name = name;
-        item.targetPath = ExpandEnv(target);
-        item.iconPath = icon.empty() ? item.targetPath : ExpandEnv(icon);
-        item.workingDir = ExpandEnv(work);
-        item.isFolder = (folderFlag == L"1");
-        if (!item.name.empty() && !item.targetPath.empty()) {
-            items.push_back(std::move(item));
+        line = Trim(line);
+        if (line.empty() || line[0] == L';') continue;
+        if (line.rfind(L"# Orbit pins v2", 0) == 0 || line.rfind(L"# kind|", 0) == 0) {
+            v2 = true;
+            continue;
         }
+        if (line[0] == L'#') continue;
+
+        std::wstringstream ss(line);
+        std::wstring a, b, c, d, e, f;
+        if (!std::getline(ss, a, L'|')) continue;
+        std::getline(ss, b, L'|');
+        std::getline(ss, c, L'|');
+        std::getline(ss, d, L'|');
+        std::getline(ss, e, L'|');
+        std::getline(ss, f, L'|');
+
+        Flat flat;
+        if (a == L"item" || a == L"group") {
+            v2 = true;
+            flat.kind = a;
+            flat.name = b;
+            flat.target = ExpandEnv(c);
+            flat.icon = ExpandEnv(d);
+            flat.work = ExpandEnv(e);
+            flat.parent = f;
+        } else {
+            // legacy: name|target|icon|workdir|folder
+            flat.kind = (e == L"1") ? L"group" : L"item";
+            flat.name = a;
+            flat.target = ExpandEnv(b);
+            flat.icon = ExpandEnv(c);
+            flat.work = ExpandEnv(d);
+            flat.legacyFolder = (e == L"1");
+        }
+        if (!flat.name.empty()) flats.push_back(std::move(flat));
     }
 
-    if (items.empty()) {
-        items = DefaultItems();
-        Save(items);
+    std::vector<AppItem> roots;
+    std::map<std::wstring, size_t> groupIndex;
+
+    // Create groups first
+    for (const auto& f : flats) {
+        if (f.kind != L"group" && !f.legacyFolder) continue;
+        AppItem g;
+        g.name = f.name;
+        g.isFolder = true;
+        g.targetPath = f.target.empty() ? (L"group:" + f.name) : f.target;
+        g.iconPath = f.icon.empty() ? g.targetPath : f.icon;
+        groupIndex[ToLower(g.name)] = roots.size();
+        roots.push_back(std::move(g));
     }
-    return items;
+
+    for (const auto& f : flats) {
+        if (f.kind == L"group" || f.legacyFolder) continue;
+        AppItem item;
+        item.name = f.name;
+        item.targetPath = f.target;
+        item.iconPath = f.icon.empty() ? f.target : f.icon;
+        item.workingDir = f.work;
+        if (item.targetPath.empty()) continue;
+
+        if (!f.parent.empty()) {
+            auto it = groupIndex.find(ToLower(f.parent));
+            if (it != groupIndex.end()) {
+                roots[it->second].children.push_back(std::move(item));
+                continue;
+            }
+        }
+        roots.push_back(std::move(item));
+    }
+
+    if (roots.empty()) {
+        roots = DefaultItems();
+        Save(roots);
+    } else if (!v2) {
+        Save(roots);  // migrate
+    }
+    return roots;
 }
 
 bool AppLibrary::Save(const std::vector<AppItem>& items) {
@@ -159,21 +223,26 @@ bool AppLibrary::Save(const std::vector<AppItem>& items) {
     std::wofstream out(path);
     if (!out) return false;
 
-    out << L"# Orbit kütüphanesi — name|target|icon|workdir|folder\n";
+    out << L"# Orbit pins v2 — kind|name|target|icon|workdir|parent\n";
     for (const auto& item : items) {
         if (item.isAddButton) continue;
-        out << EscapeField(item.name) << L'|'
-            << EscapeField(item.targetPath) << L'|'
-            << EscapeField(item.iconPath) << L'|'
-            << EscapeField(item.workingDir) << L'|'
-            << (item.isFolder ? L'1' : L'0') << L'\n';
-
-        // Klasör çocukları: aynı satır formatında alt kayıt (basit MVP: klasörleri düz tut)
-        for (const auto& child : item.children) {
-            out << EscapeField(child.name) << L'|'
-                << EscapeField(child.targetPath) << L'|'
-                << EscapeField(child.iconPath) << L'|'
-                << EscapeField(child.workingDir) << L"|0\n";
+        if (item.isFolder) {
+            out << L"group|" << EscapeField(item.name) << L'|'
+                << EscapeField(item.targetPath) << L'|'
+                << EscapeField(item.iconPath) << L'|'
+                << EscapeField(item.workingDir) << L"|\n";
+            for (const auto& child : item.children) {
+                out << L"item|" << EscapeField(child.name) << L'|'
+                    << EscapeField(child.targetPath) << L'|'
+                    << EscapeField(child.iconPath) << L'|'
+                    << EscapeField(child.workingDir) << L'|'
+                    << EscapeField(item.name) << L'\n';
+            }
+        } else {
+            out << L"item|" << EscapeField(item.name) << L'|'
+                << EscapeField(item.targetPath) << L'|'
+                << EscapeField(item.iconPath) << L'|'
+                << EscapeField(item.workingDir) << L"|\n";
         }
     }
     return true;
@@ -202,7 +271,7 @@ std::optional<AppItem> AppLibrary::FromPath(const std::wstring& path) {
             item.targetPath = target;
             item.workingDir = work;
         } else {
-            item.targetPath = path;  // ShellExecute .lnk
+            item.targetPath = path;
         }
         return item;
     }

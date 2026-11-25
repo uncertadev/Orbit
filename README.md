@@ -47,10 +47,12 @@ cooldown_ms=800
 [ui]
 columns=5
 rows=3
+icon_size=72
 ```
 
+`icon_size`: simge boyutu (48–128).  
 Kısayol pinleri: `%APPDATA%\Orbit\pins.txt`  
-Tepsi menüsünden köşeyi sırayla değiştirebilirsin.
+Tepsi menüsünden köşeyi sırayla değiştirebilirsin. Köşeye tekrar gelince LaunchPad kapanır.
 
 ## Kullanım
 

@@ -8,6 +8,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 add_executable(Orbit WIN32
     src/main.cpp
     src/Config.cpp
+    src/Theme.cpp
+    src/Prompt.cpp
     src/Acrylic.cpp
     src/AppLibrary.cpp
     src/HotCorner.cpp

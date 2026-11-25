@@ -80,12 +80,13 @@ void WriteDefaultConfig(const std::wstring& dest) {
         << L"[hotcorner]\n"
         << L"; top-left | top-right | bottom-left | bottom-right | off\n"
         << L"corner=top-left\n"
-        << L"threshold_px=6\n"
-        << L"delay_ms=100\n"
-        << L"cooldown_ms=800\n\n"
+        << L"threshold_px=8\n"
+        << L"delay_ms=0\n"
+        << L"cooldown_ms=400\n\n"
         << L"[ui]\n"
         << L"columns=5\n"
-        << L"rows=3\n";
+        << L"rows=3\n"
+        << L"icon_size=72\n";
 }
 
 }  // namespace
@@ -174,6 +175,12 @@ AppConfig Config::Load() {
         } else if (section == L"ui") {
             if (key == L"columns") cfg.ui.columns = (std::max)(3, _wtoi(val.c_str()));
             else if (key == L"rows") cfg.ui.rows = (std::max)(2, _wtoi(val.c_str()));
+            else if (key == L"icon_size" || key == L"iconsize") {
+                int s = _wtoi(val.c_str());
+                if (s < 48) s = 48;
+                if (s > 128) s = 128;
+                cfg.ui.iconSize = s;
+            }
         }
     }
     return cfg;
@@ -194,7 +201,8 @@ bool Config::Save(const AppConfig& cfg) {
         << L"cooldown_ms=" << cfg.hotCorner.cooldownMs << L"\n\n"
         << L"[ui]\n"
         << L"columns=" << cfg.ui.columns << L"\n"
-        << L"rows=" << cfg.ui.rows << L"\n";
+        << L"rows=" << cfg.ui.rows << L"\n"
+        << L"icon_size=" << cfg.ui.iconSize << L"\n";
     return true;
 }
 

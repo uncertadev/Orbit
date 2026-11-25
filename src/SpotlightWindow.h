@@ -3,6 +3,7 @@
 #include "Config.h"
 #include "IconCache.h"
 #include "SearchEngine.h"
+#include "Theme.h"
 
 namespace orbit {
 
@@ -16,6 +17,7 @@ public:
 
     void Show();
     void Hide();
+    void RefreshTheme();
     bool IsVisible() const { return visible_; }
 
 private:
@@ -38,6 +40,7 @@ private:
     HWND hwndBackdrop_ = nullptr;
     HWND owner_ = nullptr;
     bool visible_ = false;
+    ThemeColors theme_{};
 
     const std::vector<AppItem>* apps_ = nullptr;
     std::wstring query_;

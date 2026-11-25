@@ -1,11 +1,11 @@
 #pragma once
 
 #include "Common.h"
+#include "Theme.h"
 
 namespace orbit {
 
-// Cam / frosted glass: Win11 system backdrop + acrylic blur
-bool EnableGlassEffect(HWND hwnd);
+bool EnableGlassEffect(HWND hwnd, const ThemeColors& theme);
 bool DisableGlassEffect(HWND hwnd);
 bool EnableRoundedCorners(HWND hwnd);
 

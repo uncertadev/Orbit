@@ -5,6 +5,7 @@
 #include "HotCorner.h"
 #include "IconCache.h"
 #include "SpotlightWindow.h"
+#include "Theme.h"
 
 namespace orbit {
 
@@ -35,6 +36,8 @@ private:
     bool CreateWindows();
     bool CreateDeviceResources();
     void DiscardDeviceResources();
+    void RefreshTheme();
+    void ApplyThemeBrushes();
     void OnResize(UINT width, UINT height);
     void Render();
     void Layout();
@@ -45,8 +48,14 @@ private:
     void LaunchItem(const AppItem& item);
     void OpenFolder(AppItem* folder);
     void CloseFolder();
-    void PromptAddItem();
+    void ShowAddMenu();
+    void PromptAddShortcut();
+    void PromptAddFolder();
+    void PromptAddGroup();
     void RemoveItem(AppItem* item);
+    float IconSize() const;
+    void RenameItem(AppItem* item);
+    void MoveItemToGroup(AppItem* item, AppItem* group);  // group=nullptr → root
     void CycleHotCorner();
 
     AppItem* HitTestItem(float x, float y);
@@ -68,8 +77,10 @@ private:
     HWND hwnd_ = nullptr;
     HWND hwndBackdrop_ = nullptr;
     AppConfig config_{};
+    ThemeColors theme_{};
     bool visible_ = false;
     bool trackingMouse_ = false;
+    bool suppressBackdropClose_ = false;
 
     HotCornerMonitor hotCorner_;
     SpotlightWindow spotlight_;
@@ -77,11 +88,12 @@ private:
     ComPtr<ID2D1Factory> d2dFactory_;
     ComPtr<IDWriteFactory> dwriteFactory_;
     ComPtr<ID2D1HwndRenderTarget> rt_;
-    ComPtr<ID2D1SolidColorBrush> brushWhite_;
+    ComPtr<ID2D1SolidColorBrush> brushText_;
     ComPtr<ID2D1SolidColorBrush> brushDim_;
     ComPtr<ID2D1SolidColorBrush> brushAccent_;
     ComPtr<ID2D1SolidColorBrush> brushPanel_;
     ComPtr<ID2D1SolidColorBrush> brushSearchBg_;
+    ComPtr<ID2D1SolidColorBrush> brushHover_;
     ComPtr<IDWriteTextFormat> fontTitle_;
     ComPtr<IDWriteTextFormat> fontLabel_;
     ComPtr<IDWriteTextFormat> fontSearch_;

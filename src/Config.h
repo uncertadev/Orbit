@@ -19,14 +19,15 @@ struct HotkeyConfig {
 
 struct HotCornerConfig {
     HotCornerPosition corner = HotCornerPosition::TopLeft;
-    int thresholdPx = 6;
-    int delayMs = 100;
-    int cooldownMs = 800;
+    int thresholdPx = 8;
+    int delayMs = 0;       // anında aç
+    int cooldownMs = 400;
 };
 
 struct UiConfig {
     int columns = 5;
     int rows = 3;
+    int iconSize = 72;  // 48–128
 };
 
 struct AppConfig {

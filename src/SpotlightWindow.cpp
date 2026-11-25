@@ -5,6 +5,8 @@
 #include <shellapi.h>
 #include <windowsx.h>
 
+// theme applied in Show/RefreshTheme
+
 namespace orbit {
 
 SpotlightWindow::SpotlightWindow() = default;
@@ -142,8 +144,10 @@ void SpotlightWindow::Show() {
     int x = mon.left + ((mon.right - mon.left) - ww) / 2;
     int y = mon.top + static_cast<int>((mon.bottom - mon.top) * 0.18);
 
+    theme_ = Theme::Current();
+    SetLayeredWindowAttributes(hwndBackdrop_, 0, theme_.backdropAlpha, LWA_ALPHA);
     SetWindowPos(hwnd_, HWND_TOPMOST, x, y, ww, wh, SWP_SHOWWINDOW);
-    EnableGlassEffect(hwnd_);
+    EnableGlassEffect(hwnd_, theme_);
     visible_ = true;
     CreateDeviceResources();
     ShowWindow(hwndBackdrop_, SW_SHOWNA);
@@ -158,6 +162,19 @@ void SpotlightWindow::Hide() {
     ShowWindow(hwnd_, SW_HIDE);
     ShowWindow(hwndBackdrop_, SW_HIDE);
     DisableGlassEffect(hwnd_);
+}
+
+void SpotlightWindow::RefreshTheme() {
+    theme_ = Theme::Current();
+    if (hwndBackdrop_) SetLayeredWindowAttributes(hwndBackdrop_, 0, theme_.backdropAlpha, LWA_ALPHA);
+    if (visible_ && hwnd_) {
+        EnableGlassEffect(hwnd_, theme_);
+        if (brushWhite_) brushWhite_->SetColor(theme_.text);
+        if (brushDim_) brushDim_->SetColor(theme_.textDim);
+        if (brushSel_) brushSel_->SetColor(theme_.searchBg);
+        if (brushBg_) brushBg_->SetColor(theme_.clear);
+        InvalidateRect(hwnd_, nullptr, FALSE);
+    }
 }
 
 void SpotlightWindow::RunSearch() {
@@ -249,10 +266,11 @@ bool SpotlightWindow::CreateDeviceResources() {
             D2D1::HwndRenderTargetProperties(hwnd_, D2D1::SizeU(rc.right, rc.bottom)), &rt_))) {
         return false;
     }
-    rt_->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 0.95f), &brushWhite_);
-    rt_->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 0.45f), &brushDim_);
-    rt_->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 0.12f), &brushSel_);
-    rt_->CreateSolidColorBrush(D2D1::ColorF(0.1f, 0.11f, 0.14f, 0.25f), &brushBg_);
+    theme_ = Theme::Current();
+    rt_->CreateSolidColorBrush(theme_.text, &brushWhite_);
+    rt_->CreateSolidColorBrush(theme_.textDim, &brushDim_);
+    rt_->CreateSolidColorBrush(theme_.searchBg, &brushSel_);
+    rt_->CreateSolidColorBrush(theme_.clear, &brushBg_);
 
     dwriteFactory_->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
                                      DWRITE_FONT_STRETCH_NORMAL, 22.f, L"tr-TR", &fontQuery_);
@@ -282,8 +300,7 @@ void SpotlightWindow::Render() {
     if (!visible_ || !CreateDeviceResources()) return;
 
     rt_->BeginDraw();
-    // Yarı saydam koyu cam — metin okunaklı kalsın
-    rt_->Clear(D2D1::ColorF(0.10f, 0.11f, 0.14f, 0.72f));
+    rt_->Clear(theme_.clear);
 
     RECT rc{};
     GetClientRect(hwnd_, &rc);

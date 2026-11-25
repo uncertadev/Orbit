@@ -13,7 +13,7 @@ void HotCornerMonitor::SetCallback(TriggerFn fn, void* ctx) {
 
 void HotCornerMonitor::Start(HWND hwnd, UINT timerId) {
     if (cfg_.corner == HotCornerPosition::Disabled) return;
-    SetTimer(hwnd, timerId, 33, nullptr);
+    SetTimer(hwnd, timerId, 16, nullptr);  // ~60 Hz
 }
 
 void HotCornerMonitor::Stop(HWND hwnd, UINT timerId) {
