@@ -60,4 +60,22 @@ inline float Lerp(float a, float b, float t) {
     return a + (b - a) * t;
 }
 
+inline void ForceFocus(HWND hwnd) {
+    if (!hwnd) return;
+    HWND fg = GetForegroundWindow();
+    DWORD fgThread = GetWindowThreadProcessId(fg, nullptr);
+    DWORD thisThread = GetCurrentThreadId();
+    if (fg && fgThread != thisThread) {
+        AttachThreadInput(fgThread, thisThread, TRUE);
+        BringWindowToTop(hwnd);
+        SetForegroundWindow(hwnd);
+        SetFocus(hwnd);
+        AttachThreadInput(fgThread, thisThread, FALSE);
+    } else {
+        BringWindowToTop(hwnd);
+        SetForegroundWindow(hwnd);
+        SetFocus(hwnd);
+    }
+}
+
 }  // namespace orbit

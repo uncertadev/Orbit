@@ -5,13 +5,6 @@
 #include <shellapi.h>
 #include <windowsx.h>
 
-#ifndef GET_X_LPARAM
-#define GET_X_LPARAM(lp) ((int)(short)LOWORD(lp))
-#define GET_Y_LPARAM(lp) ((int)(short)HIWORD(lp))
-#endif
-
-// theme applied in Show/RefreshTheme
-
 namespace orbit {
 
 SpotlightWindow::SpotlightWindow() = default;
@@ -33,9 +26,7 @@ bool SpotlightWindow::Initialize(HINSTANCE instance, HWND ownerMessageHwnd) {
     return CreateWindows();
 }
 
-void SpotlightWindow::SetApps(const std::vector<AppItem>* apps) {
-    apps_ = apps;
-}
+void SpotlightWindow::SetApps(const std::vector<AppItem>* apps) { apps_ = apps; }
 
 bool SpotlightWindow::CreateWindows() {
     WNDCLASSEXW bwc{sizeof(bwc)};
@@ -54,13 +45,12 @@ bool SpotlightWindow::CreateWindows() {
     wc.lpszClassName = L"OrbitSpotlightWindow";
     if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
 
-    hwndBackdrop_ = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
-                                    L"OrbitSpotlightBackdrop", L"", WS_POPUP,
-                                    0, 0, 10, 10, nullptr, nullptr, instance_, this);
-    SetLayeredWindowAttributes(hwndBackdrop_, 0, 70, LWA_ALPHA);
+    hwndBackdrop_ = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"OrbitSpotlightBackdrop", L"",
+                                    WS_POPUP, 0, 0, 10, 10, nullptr, nullptr, instance_, this);
+    SetLayeredWindowAttributes(hwndBackdrop_, 0, 1, LWA_ALPHA);
 
-    hwnd_ = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"OrbitSpotlightWindow", L"Orbit Spotlight",
-                            WS_POPUP, 0, 0, kWidth, 120, nullptr, nullptr, instance_, this);
+    hwnd_ = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"OrbitSpotlightWindow", L"Orbit Spotlight", WS_POPUP, 0,
+                            0, kWidth, 72, nullptr, nullptr, instance_, this);
     return hwnd_ != nullptr;
 }
 
@@ -94,6 +84,8 @@ LRESULT CALLBACK SpotlightWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
 
 LRESULT SpotlightWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
+    case WM_GETDLGCODE:
+        return DLGC_WANTALLKEYS | DLGC_WANTCHARS | DLGC_WANTARROWS;
     case WM_NCHITTEST: {
         POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
         ScreenToClient(hwnd_, &pt);
@@ -116,6 +108,7 @@ LRESULT SpotlightWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         OnKeyDown(wParam);
         return 0;
     case WM_LBUTTONDOWN: {
+        ForceFocus(hwnd_);
         float x = static_cast<float>(GET_X_LPARAM(lParam));
         float y = static_cast<float>(GET_Y_LPARAM(lParam));
         for (size_t i = 0; i < rowRects_.size(); ++i) {
@@ -140,6 +133,9 @@ void SpotlightWindow::Show() {
     GetMonitorInfoW(MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY), &mi);
     const RECT& mon = mi.rcMonitor;
 
+    theme_ = Theme::Current();
+    // Dim yok
+    SetLayeredWindowAttributes(hwndBackdrop_, 0, 1, LWA_ALPHA);
     SetWindowPos(hwndBackdrop_, HWND_TOPMOST, mon.left, mon.top, mon.right - mon.left, mon.bottom - mon.top,
                  SWP_SHOWWINDOW);
 
@@ -150,23 +146,18 @@ void SpotlightWindow::Show() {
 
     RECT rc{};
     GetClientRect(hwnd_, &rc);
-    int wh = rc.bottom - rc.top;
-    int ww = rc.right - rc.left;
-    if (ww <= 0) ww = kWidth;
-    if (wh <= 0) wh = 120;
+    int wh = (std::max)(72, static_cast<int>(rc.bottom - rc.top));
+    int ww = kWidth;
     int x = mon.left + ((mon.right - mon.left) - ww) / 2;
-    int y = mon.top + static_cast<int>((mon.bottom - mon.top) * 0.18);
+    int y = mon.top + static_cast<int>((mon.bottom - mon.top) * 0.16);
 
-    theme_ = Theme::Current();
-    SetLayeredWindowAttributes(hwndBackdrop_, 0, theme_.backdropAlpha, LWA_ALPHA);
     SetWindowPos(hwnd_, HWND_TOPMOST, x, y, ww, wh, SWP_SHOWWINDOW);
     EnableGlassEffect(hwnd_, theme_);
     visible_ = true;
     CreateDeviceResources();
     ShowWindow(hwndBackdrop_, SW_SHOWNA);
     ShowWindow(hwnd_, SW_SHOW);
-    SetForegroundWindow(hwnd_);
-    SetFocus(hwnd_);
+    ForceFocus(hwnd_);
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
@@ -179,7 +170,7 @@ void SpotlightWindow::Hide() {
 
 void SpotlightWindow::RefreshTheme() {
     theme_ = Theme::Current();
-    if (hwndBackdrop_) SetLayeredWindowAttributes(hwndBackdrop_, 0, theme_.backdropAlpha, LWA_ALPHA);
+    if (hwndBackdrop_) SetLayeredWindowAttributes(hwndBackdrop_, 0, 1, LWA_ALPHA);
     if (visible_ && hwnd_) {
         EnableGlassEffect(hwnd_, theme_);
         if (brushWhite_) brushWhite_->SetColor(theme_.text);
@@ -199,15 +190,16 @@ void SpotlightWindow::RunSearch() {
 
 void SpotlightWindow::Layout() {
     int rows = (std::min)(kMaxVisibleRows, static_cast<int>(hits_.size()));
-    int height = 64 + rows * kRowH + (rows > 0 ? 12 : 8);
+    // Üstte kapsül arama + altında sonuçlar
+    int height = 72 + (rows > 0 ? 8 + rows * kRowH + 10 : 8);
     SetWindowPos(hwnd_, nullptr, 0, 0, kWidth, height, SWP_NOMOVE | SWP_NOZORDER);
     if (rt_) rt_->Resize(D2D1::SizeU(kWidth, height));
 
-    queryRect_ = D2D1::RectF(20.f, 14.f, static_cast<float>(kWidth - 20), 54.f);
+    queryRect_ = D2D1::RectF(16.f, 12.f, static_cast<float>(kWidth - 16), 60.f);
     rowRects_.clear();
-    float y = 64.f;
+    float y = 76.f;
     for (int i = 0; i < rows; ++i) {
-        rowRects_.push_back(D2D1::RectF(12.f, y, static_cast<float>(kWidth - 12), y + kRowH - 4.f));
+        rowRects_.push_back(D2D1::RectF(14.f, y, static_cast<float>(kWidth - 14), y + kRowH - 6.f));
         y += kRowH;
     }
 }
@@ -226,6 +218,7 @@ void SpotlightWindow::ActivateSelected() {
 
 void SpotlightWindow::OnChar(wchar_t ch) {
     if (!visible_) return;
+    if (GetKeyState(VK_CONTROL) & 0x8000) return;
     if (ch == 8) {
         if (!query_.empty()) {
             query_.pop_back();
@@ -235,12 +228,11 @@ void SpotlightWindow::OnChar(wchar_t ch) {
         }
         return;
     }
-    if (ch >= 32) {
-        query_.push_back(ch);
-        selected_ = 0;
-        RunSearch();
-        InvalidateRect(hwnd_, nullptr, FALSE);
-    }
+    if (ch < 32) return;
+    query_.push_back(ch);
+    selected_ = 0;
+    RunSearch();
+    InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
 void SpotlightWindow::OnKeyDown(WPARAM vk) {
@@ -253,19 +245,14 @@ void SpotlightWindow::OnKeyDown(WPARAM vk) {
         ActivateSelected();
         return;
     }
-    if (vk == VK_DOWN) {
-        if (!hits_.empty()) {
-            selected_ = (selected_ + 1) % static_cast<int>(hits_.size());
-            if (selected_ >= kMaxVisibleRows) selected_ = 0;
-            InvalidateRect(hwnd_, nullptr, FALSE);
-        }
-        return;
+    if (vk == VK_DOWN && !hits_.empty()) {
+        selected_ = (selected_ + 1) % static_cast<int>((std::min)(kMaxVisibleRows, static_cast<int>(hits_.size())));
+        InvalidateRect(hwnd_, nullptr, FALSE);
     }
-    if (vk == VK_UP) {
-        if (!hits_.empty()) {
-            selected_ = (selected_ - 1 + static_cast<int>(hits_.size())) % static_cast<int>(hits_.size());
-            InvalidateRect(hwnd_, nullptr, FALSE);
-        }
+    if (vk == VK_UP && !hits_.empty()) {
+        int n = (std::min)(kMaxVisibleRows, static_cast<int>(hits_.size()));
+        selected_ = (selected_ - 1 + n) % n;
+        InvalidateRect(hwnd_, nullptr, FALSE);
     }
 }
 
@@ -286,11 +273,11 @@ bool SpotlightWindow::CreateDeviceResources() {
     rt_->CreateSolidColorBrush(theme_.clear, &brushBg_);
 
     dwriteFactory_->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-                                     DWRITE_FONT_STRETCH_NORMAL, 22.f, L"tr-TR", &fontQuery_);
+                                     DWRITE_FONT_STRETCH_NORMAL, 20.f, L"tr-TR", &fontQuery_);
     dwriteFactory_->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL,
-                                     DWRITE_FONT_STRETCH_NORMAL, 15.f, L"tr-TR", &fontTitle_);
+                                     DWRITE_FONT_STRETCH_NORMAL, 14.f, L"tr-TR", &fontTitle_);
     dwriteFactory_->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-                                     DWRITE_FONT_STRETCH_NORMAL, 12.f, L"tr-TR", &fontSub_);
+                                     DWRITE_FONT_STRETCH_NORMAL, 11.f, L"tr-TR", &fontSub_);
     if (fontQuery_) fontQuery_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     icons_ = std::make_unique<IconCache>(rt_.Get());
     return true;
@@ -318,56 +305,52 @@ void SpotlightWindow::Render() {
     RECT rc{};
     GetClientRect(hwnd_, &rc);
     float w = static_cast<float>(rc.right);
-    float h = static_cast<float>(rc.bottom);
 
-    brushWhite_->SetOpacity(0.22f);
-    rt_->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f), 16.f, 16.f),
-                              brushWhite_.Get(), 1.1f);
-
-    // Query field
-    brushSel_->SetOpacity(0.14f);
-    rt_->FillRoundedRectangle(D2D1::RoundedRect(queryRect_, 12.f, 12.f), brushSel_.Get());
+    // Kapsül arama — dış çerçeve çizmiyoruz (DWM köşe)
+    brushSel_->SetOpacity(1.f);
+    rt_->FillRoundedRectangle(D2D1::RoundedRect(queryRect_, 24.f, 24.f), brushSel_.Get());
 
     std::wstring qtext = query_.empty() ? L"Uygulama veya dosya ara…" : query_;
-    brushWhite_->SetOpacity(query_.empty() ? 0.4f : 0.95f);
+    // İmleç hissi
+    if (!query_.empty()) qtext.push_back(L'|');
+    brushWhite_->SetOpacity(query_.empty() ? 0.45f : 0.96f);
     rt_->DrawTextW(qtext.c_str(), static_cast<UINT32>(qtext.size()), fontQuery_.Get(),
-                   D2D1::RectF(queryRect_.left + 14.f, queryRect_.top, queryRect_.right - 14.f, queryRect_.bottom),
+                   D2D1::RectF(queryRect_.left + 22.f, queryRect_.top, queryRect_.right - 22.f, queryRect_.bottom),
                    brushWhite_.Get());
 
     POINT cursor{};
     GetCursorPos(&cursor);
     ScreenToClient(hwnd_, &cursor);
 
-    int rows = static_cast<int>(rowRects_.size());
-    for (int i = 0; i < rows; ++i) {
+    for (int i = 0; i < static_cast<int>(rowRects_.size()); ++i) {
         const auto& hit = hits_[i];
         const auto& row = rowRects_[i];
         bool hover = PtInRectF(row, static_cast<float>(cursor.x), static_cast<float>(cursor.y));
         bool sel = (i == selected_) || hover;
         if (sel) {
-            brushSel_->SetOpacity(0.16f);
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(row, 10.f, 10.f), brushSel_.Get());
+            brushSel_->SetOpacity(0.9f);
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(row, 14.f, 14.f), brushSel_.Get());
         }
 
-        D2D1_RECT_F iconRc = D2D1::RectF(row.left + 10.f, row.top + 8.f, row.left + 42.f, row.top + 40.f);
+        D2D1_RECT_F iconRc = D2D1::RectF(row.left + 14.f, row.top + 8.f, row.left + 46.f, row.top + 40.f);
         if (icons_) {
             auto* bmp = icons_->Get(hit.iconPath.empty() ? hit.path : hit.iconPath, hit.kind == SearchKind::Folder);
             if (bmp) rt_->DrawBitmap(bmp, iconRc);
         }
 
-        brushWhite_->SetOpacity(0.95f);
+        brushWhite_->SetOpacity(0.96f);
         rt_->DrawTextW(hit.title.c_str(), static_cast<UINT32>(hit.title.size()), fontTitle_.Get(),
-                       D2D1::RectF(row.left + 52.f, row.top + 6.f, row.right - 12.f, row.top + 28.f), brushWhite_.Get());
-        brushDim_->SetOpacity(0.7f);
+                       D2D1::RectF(row.left + 56.f, row.top + 7.f, row.right - 14.f, row.top + 27.f), brushWhite_.Get());
+        brushDim_->SetOpacity(1.f);
         rt_->DrawTextW(hit.subtitle.c_str(), static_cast<UINT32>(hit.subtitle.size()), fontSub_.Get(),
-                       D2D1::RectF(row.left + 52.f, row.top + 28.f, row.right - 12.f, row.bottom - 4.f), brushDim_.Get());
+                       D2D1::RectF(row.left + 56.f, row.top + 26.f, row.right - 14.f, row.bottom - 6.f), brushDim_.Get());
     }
 
     if (query_.size() >= 2 && hits_.empty()) {
-        brushDim_->SetOpacity(0.7f);
+        brushDim_->SetOpacity(1.f);
         const wchar_t* empty = L"Sonuç bulunamadı";
         rt_->DrawTextW(empty, static_cast<UINT32>(wcslen(empty)), fontSub_.Get(),
-                       D2D1::RectF(20.f, 70.f, w - 20.f, 100.f), brushDim_.Get());
+                       D2D1::RectF(24.f, 80.f, w - 24.f, 110.f), brushDim_.Get());
     }
 
     HRESULT hr = rt_->EndDraw();

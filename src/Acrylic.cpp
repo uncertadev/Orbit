@@ -87,7 +87,7 @@ bool EnableGlassEffect(HWND hwnd, const ThemeColors& theme) {
     // Çok hafif; çift çizgi olmasın diye AccentFlags=0
     DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &border, sizeof(border));
 
-    // AccentFlags=0 → acrylic kendi border'ını çizmesin (çift çizgi nedeni)
+    // AccentFlags=0 → acrylic border çizmesin; düşük alpha = daha şeffaf cam
     auto applyNoBorder = [&](ACCENT_STATE state, BYTE alpha, COLORREF tint) {
         static auto fn = reinterpret_cast<SetWindowCompositionAttributeFn>(
             GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowCompositionAttribute"));
@@ -102,8 +102,11 @@ bool EnableGlassEffect(HWND hwnd, const ThemeColors& theme) {
         return fn(hwnd, &data) == TRUE;
     };
 
+    // Önce blur (daha şeffaf), sonra acrylic
     if (applyNoBorder(ACCENT_ENABLE_ACRYLICBLURBEHIND, theme.acrylicAlpha, theme.acrylicTint)) return true;
-    if (applyNoBorder(ACCENT_ENABLE_BLURBEHIND, theme.acrylicAlpha, theme.acrylicTint)) return true;
+    if (applyNoBorder(ACCENT_ENABLE_BLURBEHIND, static_cast<BYTE>((std::min)(255, theme.acrylicAlpha + 20)),
+                      theme.acrylicTint))
+        return true;
 
     int backdrop = DWMSBT_TRANSIENTWINDOW;
     return SUCCEEDED(DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(backdrop)));
