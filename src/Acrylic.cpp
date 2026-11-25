@@ -78,10 +78,32 @@ bool EnableGlassEffect(HWND hwnd, const ThemeColors& theme) {
 
     BOOL dark = theme.dark ? TRUE : FALSE;
     DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
-    DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &theme.border, sizeof(theme.border));
 
-    if (ApplyAccent(hwnd, ACCENT_ENABLE_ACRYLICBLURBEHIND, theme.acrylicAlpha, theme.acrylicTint)) return true;
-    if (ApplyAccent(hwnd, ACCENT_ENABLE_BLURBEHIND, theme.acrylicAlpha, theme.acrylicTint)) return true;
+    // Tek ince kenar — D2D ile ikinci çizgi çizmiyoruz
+#ifndef DWMWA_COLOR_NONE
+#define DWMWA_COLOR_NONE 0xFFFFFFFE
+#endif
+    COLORREF border = theme.dark ? RGB(255, 255, 255) : RGB(255, 255, 255);
+    // Çok hafif; çift çizgi olmasın diye AccentFlags=0
+    DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &border, sizeof(border));
+
+    // AccentFlags=0 → acrylic kendi border'ını çizmesin (çift çizgi nedeni)
+    auto applyNoBorder = [&](ACCENT_STATE state, BYTE alpha, COLORREF tint) {
+        static auto fn = reinterpret_cast<SetWindowCompositionAttributeFn>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowCompositionAttribute"));
+        if (!fn) return false;
+        DWORD color = (static_cast<DWORD>(alpha) << 24) | (GetRValue(tint)) | (GetGValue(tint) << 8) |
+                      (GetBValue(tint) << 16);
+        ACCENT_POLICY policy{};
+        policy.AccentState = state;
+        policy.AccentFlags = 0;
+        policy.GradientColor = color;
+        WINDOWCOMPOSITIONATTRIBDATA data{19, &policy, sizeof(policy)};
+        return fn(hwnd, &data) == TRUE;
+    };
+
+    if (applyNoBorder(ACCENT_ENABLE_ACRYLICBLURBEHIND, theme.acrylicAlpha, theme.acrylicTint)) return true;
+    if (applyNoBorder(ACCENT_ENABLE_BLURBEHIND, theme.acrylicAlpha, theme.acrylicTint)) return true;
 
     int backdrop = DWMSBT_TRANSIENTWINDOW;
     return SUCCEEDED(DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(backdrop)));

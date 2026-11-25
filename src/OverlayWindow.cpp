@@ -224,6 +224,45 @@ LRESULT OverlayWindow::HandlePanelMessage(UINT msg, WPARAM wParam, LPARAM lParam
     case WM_LBUTTONDOWN: {
         float x = static_cast<float>(GET_X_LPARAM(lParam));
         float y = static_cast<float>(GET_Y_LPARAM(lParam));
+
+        if (settingsOpen_) {
+            if (!PtInRectF(settingsPanelRect_, x, y)) {
+                CloseSettings();
+                return 0;
+            }
+            switch (HitTestSettingsControl(x, y)) {
+            case 1:
+                CycleHotCorner();
+                InvalidateRect(hwnd_, nullptr, FALSE);
+                break;
+            case 2:
+                config_.ui.iconSize = (std::max)(48, config_.ui.iconSize - 8);
+                ApplySettingsAndSave();
+                break;
+            case 3:
+                config_.ui.iconSize = (std::min)(128, config_.ui.iconSize + 8);
+                ApplySettingsAndSave();
+                break;
+            case 4: {
+                wchar_t cfg[MAX_PATH]{};
+                ExpandEnvironmentStringsW(L"%APPDATA%\\Orbit\\config.ini", cfg, MAX_PATH);
+                ShellExecuteW(hwnd_, L"open", cfg, nullptr, nullptr, SW_SHOWNORMAL);
+                break;
+            }
+            case 5:
+                CloseSettings();
+                break;
+            default:
+                break;
+            }
+            return 0;
+        }
+
+        if (HitTestSettingsButton(x, y)) {
+            OpenSettings();
+            return 0;
+        }
+
         if (openFolder_) {
             if (!PtInRectF(folderPanelRect_, x, y)) {
                 CloseFolder();
@@ -369,6 +408,7 @@ void OverlayWindow::ShowLauncher() {
     searchFocused_ = true;
     query_.clear();
     openFolder_ = nullptr;
+    settingsOpen_ = false;
     currentPage_ = 0;
     pageAnim_ = 0.f;
     ApplyFilter();
@@ -431,12 +471,44 @@ void OverlayWindow::CycleHotCorner() {
     else hotCorner_.Start(hwnd_, kTimerHotCorner);
 }
 
+void OverlayWindow::OpenSettings() {
+    settingsOpen_ = true;
+    openFolder_ = nullptr;
+    Layout();
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void OverlayWindow::CloseSettings() {
+    settingsOpen_ = false;
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void OverlayWindow::ApplySettingsAndSave() {
+    Config::Save(config_);
+    Layout();
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+bool OverlayWindow::HitTestSettingsButton(float x, float y) const {
+    return PtInRectF(settingsBtnRect_, x, y);
+}
+
+int OverlayWindow::HitTestSettingsControl(float x, float y) const {
+    if (PtInRectF(settingsCornerRect_, x, y)) return 1;
+    if (PtInRectF(settingsIconMinusRect_, x, y)) return 2;
+    if (PtInRectF(settingsIconPlusRect_, x, y)) return 3;
+    if (PtInRectF(settingsOpenIniRect_, x, y)) return 4;
+    if (PtInRectF(settingsCloseRect_, x, y)) return 5;
+    return 0;
+}
+
 void OverlayWindow::ShowTrayMenu() {
     POINT pt;
     GetCursorPos(&pt);
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING, 1, L"LaunchPad'i Aç");
     AppendMenuW(menu, MF_STRING, 2, L"Spotlight'ı Aç");
+    AppendMenuW(menu, MF_STRING, 8, L"Ayarlar");
     AppendMenuW(menu, MF_STRING, 3, L"Uygulama / kısayol ekle…");
     AppendMenuW(menu, MF_STRING, 7, L"Klasör ekle…");
     AppendMenuW(menu, MF_STRING, 6, L"Grup oluştur…");
@@ -458,7 +530,10 @@ void OverlayWindow::ShowTrayMenu() {
 
     if (cmd == 1) ShowLauncher();
     else if (cmd == 2) ShowSpotlight();
-    else if (cmd == 3) {
+    else if (cmd == 8) {
+        if (!visible_) ShowLauncher();
+        OpenSettings();
+    } else if (cmd == 3) {
         if (!visible_) ShowLauncher();
         PromptAddShortcut();
     } else if (cmd == 7) {
@@ -797,7 +872,8 @@ void OverlayWindow::OnChar(wchar_t ch) {
 void OverlayWindow::OnKeyDown(WPARAM vk) {
     if (!visible_) return;
     if (vk == VK_ESCAPE) {
-        if (openFolder_) CloseFolder();
+        if (settingsOpen_) CloseSettings();
+        else if (openFolder_) CloseFolder();
         else if (!query_.empty()) {
             query_.clear();
             ApplyFilter();
@@ -907,6 +983,20 @@ void OverlayWindow::Layout() {
     float searchW = (std::min)(420.f, w * 0.48f);
     searchRect_ = D2D1::RectF((w - searchW) * 0.5f, 56.f, (w + searchW) * 0.5f, 56.f + kSearchHeight);
     gridRect_ = D2D1::RectF(48.f, searchRect_.bottom + 28.f, w - 48.f, h - 48.f);
+    settingsBtnRect_ = D2D1::RectF(w - 88.f, 18.f, w - 24.f, 48.f);
+
+    // Ayarlar paneli
+    float pw = (std::min)(440.f, w * 0.7f);
+    float ph = 320.f;
+    settingsPanelRect_ = D2D1::RectF((w - pw) * 0.5f, (h - ph) * 0.5f, (w + pw) * 0.5f, (h + ph) * 0.5f);
+    float left = settingsPanelRect_.left + 28.f;
+    float right = settingsPanelRect_.right - 28.f;
+    float y0 = settingsPanelRect_.top + 64.f;
+    settingsCornerRect_ = D2D1::RectF(left, y0, right, y0 + 40.f);
+    settingsIconMinusRect_ = D2D1::RectF(left, y0 + 64.f, left + 44.f, y0 + 104.f);
+    settingsIconPlusRect_ = D2D1::RectF(left + 120.f, y0 + 64.f, left + 164.f, y0 + 104.f);
+    settingsOpenIniRect_ = D2D1::RectF(left, y0 + 128.f, right, y0 + 168.f);
+    settingsCloseRect_ = D2D1::RectF(right - 100.f, settingsPanelRect_.bottom - 56.f, right, settingsPanelRect_.bottom - 24.f);
 
     int cols = (std::max)(1, config_.ui.columns);
     int rows = (std::max)(1, config_.ui.rows);
@@ -997,9 +1087,7 @@ void OverlayWindow::Render() {
     float w = static_cast<float>(rc.right);
     float h = static_cast<float>(rc.bottom);
 
-    brushDim_->SetOpacity(0.55f);
-    rt_->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f), 20.f, 20.f),
-                              brushDim_.Get(), 1.2f);
+    // Dış çerçeveyi D2D ile çizmiyoruz — DWM yuvarlak köşe tek çizgi verir (çift çizgi önlenir)
 
     brushText_->SetOpacity(0.95f);
     rt_->DrawTextW(L"Orbit", 5, fontTitle_.Get(), D2D1::RectF(28.f, 18.f, 200.f, 48.f), brushText_.Get());
@@ -1007,6 +1095,18 @@ void OverlayWindow::Render() {
     const wchar_t* subtitle = L"Uygulamalar";
     rt_->DrawTextW(subtitle, static_cast<UINT32>(wcslen(subtitle)), fontHint_.Get(),
                    D2D1::RectF(28.f, 42.f, 220.f, 60.f), brushDim_.Get());
+
+    // Ayarlar butonu (sağ üst)
+    {
+        bool hoverGear = PtInRectF(settingsBtnRect_, mx, my);
+        brushSearchBg_->SetOpacity(hoverGear ? 1.f : 0.75f);
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(settingsBtnRect_, 10.f, 10.f), brushSearchBg_.Get());
+        brushText_->SetOpacity(0.9f);
+        if (fontHint_) fontHint_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+        const wchar_t* gear = L"···";
+        rt_->DrawTextW(gear, static_cast<UINT32>(wcslen(gear)), fontHint_.Get(), settingsBtnRect_, brushText_.Get());
+        if (fontHint_) fontHint_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+    }
 
     brushSearchBg_->SetOpacity(searchFocused_ ? 1.f : 0.85f);
     rt_->FillRoundedRectangle(D2D1::RoundedRect(searchRect_, 20.f, 20.f), brushSearchBg_.Get());
@@ -1072,7 +1172,7 @@ void OverlayWindow::Render() {
                        brushText_.Get());
     }
 
-    if (pageCount_ > 1 && !openFolder_) {
+    if (pageCount_ > 1 && !openFolder_ && !settingsOpen_) {
         float spacing = 14.f;
         float total = (pageCount_ - 1) * spacing;
         float startX = (w - total) * 0.5f;
@@ -1081,6 +1181,50 @@ void OverlayWindow::Render() {
             float r = i == currentPage_ ? 4.2f : 3.f;
             rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(startX + i * spacing, h - 22.f), r, r), brushText_.Get());
         }
+    }
+
+    if (settingsOpen_) {
+        brushPanel_->SetOpacity(0.35f);
+        rt_->FillRectangle(D2D1::RectF(0, 0, w, h), brushPanel_.Get());
+        brushPanel_->SetOpacity(1.f);
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(settingsPanelRect_, 20.f, 20.f), brushPanel_.Get());
+
+        brushText_->SetOpacity(0.95f);
+        const wchar_t* stitle = L"Ayarlar";
+        rt_->DrawTextW(stitle, static_cast<UINT32>(wcslen(stitle)), fontSearch_.Get(),
+                       D2D1::RectF(settingsPanelRect_.left + 28.f, settingsPanelRect_.top + 20.f,
+                                   settingsPanelRect_.right - 28.f, settingsPanelRect_.top + 52.f),
+                       brushText_.Get());
+
+        auto drawBtn = [&](const D2D1_RECT_F& r, const std::wstring& label) {
+            bool hover = PtInRectF(r, mx, my);
+            brushSearchBg_->SetOpacity(hover ? 1.f : 0.85f);
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(r, 12.f, 12.f), brushSearchBg_.Get());
+            brushText_->SetOpacity(0.95f);
+            rt_->DrawTextW(label.c_str(), static_cast<UINT32>(label.size()), fontHint_.Get(), r, brushText_.Get());
+        };
+
+        std::wstring corner = L"Köşe: " + Config::CornerLabel(config_.hotCorner.corner) + L"  (tıkla)";
+        drawBtn(settingsCornerRect_, corner);
+
+        drawBtn(settingsIconMinusRect_, L"−");
+        drawBtn(settingsIconPlusRect_, L"+");
+        std::wstring isize = L"Simge: " + std::to_wstring(config_.ui.iconSize) + L" px";
+        brushText_->SetOpacity(0.9f);
+        rt_->DrawTextW(isize.c_str(), static_cast<UINT32>(isize.size()), fontHint_.Get(),
+                       D2D1::RectF(settingsIconMinusRect_.right + 12.f, settingsIconMinusRect_.top,
+                                   settingsIconPlusRect_.left - 12.f, settingsIconMinusRect_.bottom),
+                       brushText_.Get());
+
+        std::wstring hk = L"Spotlight: " + Config::HotkeyLabel(config_.spotlightHotkey);
+        brushDim_->SetOpacity(1.f);
+        rt_->DrawTextW(hk.c_str(), static_cast<UINT32>(hk.size()), fontHint_.Get(),
+                       D2D1::RectF(settingsPanelRect_.left + 28.f, settingsIconPlusRect_.bottom + 8.f,
+                                   settingsPanelRect_.right - 28.f, settingsOpenIniRect_.top - 4.f),
+                       brushDim_.Get());
+
+        drawBtn(settingsOpenIniRect_, L"config.ini dosyasını aç");
+        drawBtn(settingsCloseRect_, L"Kapat");
     }
 
     if (openFolder_) {

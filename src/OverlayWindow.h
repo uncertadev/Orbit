@@ -58,6 +58,11 @@ private:
     void RenameItem(AppItem* item);
     void MoveItemToGroup(AppItem* item, AppItem* group);  // group=nullptr → root
     void CycleHotCorner();
+    void OpenSettings();
+    void CloseSettings();
+    void ApplySettingsAndSave();
+    bool HitTestSettingsButton(float x, float y) const;
+    int HitTestSettingsControl(float x, float y) const;  // 0=none, 1=corner, 2=icon-, 3=icon+, 4=openini, 5=close
 
     AppItem* HitTestItem(float x, float y);
     int HitTestPageDot(float x, float y);
@@ -111,10 +116,18 @@ private:
     int pageCount_ = 1;
 
     AppItem* openFolder_ = nullptr;
+    bool settingsOpen_ = false;
     D2D1_RECT_F searchRect_{};
     D2D1_RECT_F gridRect_{};
     D2D1_RECT_F folderPanelRect_{};
     D2D1_RECT_F addButtonRect_{};
+    D2D1_RECT_F settingsBtnRect_{};
+    D2D1_RECT_F settingsPanelRect_{};
+    D2D1_RECT_F settingsCornerRect_{};
+    D2D1_RECT_F settingsIconMinusRect_{};
+    D2D1_RECT_F settingsIconPlusRect_{};
+    D2D1_RECT_F settingsOpenIniRect_{};
+    D2D1_RECT_F settingsCloseRect_{};
     float pageAnim_ = 0.f;
 
     static constexpr int kPanelW = 980;

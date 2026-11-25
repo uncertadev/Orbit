@@ -24,29 +24,30 @@ ThemeColors Theme::Current() {
     ThemeColors t;
     t.dark = AppsUseDarkMode();
     if (t.dark) {
-        t.clear = D2D1::ColorF(0.10f, 0.12f, 0.16f, 0.70f);
+        // Düşük alfa → arkadaki acrylic blur görünsün
+        t.clear = D2D1::ColorF(0.08f, 0.09f, 0.12f, 0.38f);
         t.text = D2D1::ColorF(1.f, 1.f, 1.f, 0.95f);
-        t.textDim = D2D1::ColorF(1.f, 1.f, 1.f, 0.48f);
-        t.searchBg = D2D1::ColorF(1.f, 1.f, 1.f, 0.14f);
-        t.hover = D2D1::ColorF(1.f, 1.f, 1.f, 0.16f);
-        t.accent = D2D1::ColorF(0.35f, 0.62f, 1.f, 1.f);
-        t.panel = D2D1::ColorF(0.12f, 0.13f, 0.16f, 0.92f);
-        t.acrylicTint = RGB(28, 32, 40);
-        t.acrylicAlpha = 140;
-        t.backdropAlpha = 100;
-        t.border = RGB(200, 210, 220);
+        t.textDim = D2D1::ColorF(1.f, 1.f, 1.f, 0.55f);
+        t.searchBg = D2D1::ColorF(1.f, 1.f, 1.f, 0.16f);
+        t.hover = D2D1::ColorF(1.f, 1.f, 1.f, 0.14f);
+        t.accent = D2D1::ColorF(0.45f, 0.70f, 1.f, 1.f);
+        t.panel = D2D1::ColorF(0.10f, 0.11f, 0.14f, 0.82f);
+        t.acrylicTint = RGB(20, 22, 28);
+        t.acrylicAlpha = 160;
+        t.backdropAlpha = 110;
+        t.border = RGB(255, 255, 255);
     } else {
-        t.clear = D2D1::ColorF(0.96f, 0.97f, 0.99f, 0.78f);
+        t.clear = D2D1::ColorF(0.98f, 0.98f, 1.f, 0.32f);
         t.text = D2D1::ColorF(0.08f, 0.09f, 0.12f, 0.95f);
-        t.textDim = D2D1::ColorF(0.15f, 0.16f, 0.2f, 0.55f);
-        t.searchBg = D2D1::ColorF(0.f, 0.f, 0.f, 0.08f);
-        t.hover = D2D1::ColorF(0.f, 0.f, 0.f, 0.08f);
-        t.accent = D2D1::ColorF(0.12f, 0.42f, 0.9f, 1.f);
-        t.panel = D2D1::ColorF(1.f, 1.f, 1.f, 0.94f);
-        t.acrylicTint = RGB(245, 247, 252);
-        t.acrylicAlpha = 150;
-        t.backdropAlpha = 70;
-        t.border = RGB(160, 170, 185);
+        t.textDim = D2D1::ColorF(0.20f, 0.22f, 0.28f, 0.65f);
+        t.searchBg = D2D1::ColorF(1.f, 1.f, 1.f, 0.35f);
+        t.hover = D2D1::ColorF(1.f, 1.f, 1.f, 0.28f);
+        t.accent = D2D1::ColorF(0.10f, 0.40f, 0.88f, 1.f);
+        t.panel = D2D1::ColorF(1.f, 1.f, 1.f, 0.78f);
+        t.acrylicTint = RGB(255, 255, 255);
+        t.acrylicAlpha = 180;
+        t.backdropAlpha = 80;
+        t.border = RGB(255, 255, 255);
     }
     return t;
 }

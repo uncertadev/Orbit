@@ -58,8 +58,10 @@ Tepsi menüsünden köşeyi sırayla değiştirebilirsin. Köşeye tekrar gelinc
 
 - Köşeye fare → LaunchPad (Esc / dışarı tık = kapat)
 - Ctrl+Space → Spotlight; yaz, ↑↓, Enter
-- LaunchPad içinde **Ekle** veya `.lnk`/`.exe` sürükle
-- Sağ tık → Orbit'ten kaldır
+- LaunchPad sağ üst **⚙** → Ayarlar (köşe, simge boyutu, config.ini)
+- Tepsi menüsü → Ayarlar
+- LaunchPad içinde **Ekle** veya `.lnk`/`.exe`/klasör sürükle
+- Sağ tık → Orbit'ten kaldır / gruba taşı
 
 ## Mimari
 
