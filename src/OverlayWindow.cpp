@@ -1,22 +1,18 @@
 #include "OverlayWindow.h"
 
 #include "Acrylic.h"
-#include "AppScanner.h"
+#include "AppLibrary.h"
 
+#include <commdlg.h>
 #include <shellapi.h>
 #include <windowsx.h>
 
 namespace orbit {
 namespace {
 
-constexpr float kSearchHeight = 44.f;
-constexpr float kIconSize = 64.f;
-constexpr float kLabelHeight = 36.f;
-constexpr float kCellPadX = 18.f;
-constexpr float kCellPadY = 22.f;
-constexpr float kTopMargin = 72.f;
-constexpr float kBottomMargin = 56.f;
-constexpr UINT_PTR kTimerRender = 1;
+constexpr float kSearchHeight = 40.f;
+constexpr float kIconSize = 72.f;
+constexpr float kLabelHeight = 34.f;
 
 NOTIFYICONDATAW MakeTrayData(HWND hwnd) {
     NOTIFYICONDATAW nid{};
@@ -26,56 +22,82 @@ NOTIFYICONDATAW MakeTrayData(HWND hwnd) {
     nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     nid.uCallbackMessage = OverlayWindow::WM_TRAY;
     nid.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
-    wcscpy_s(nid.szTip, L"Orbit — LaunchPad");
+    wcscpy_s(nid.szTip, L"Orbit");
     return nid;
 }
 
 }  // namespace
 
-OverlayWindow::OverlayWindow() = default;
+OverlayWindow::OverlayWindow() {
+    addButton_.name = L"Ekle";
+    addButton_.isAddButton = true;
+}
 
 OverlayWindow::~OverlayWindow() {
     EnsureHotkey(false);
+    if (hwnd_) hotCorner_.Stop(hwnd_, kTimerHotCorner);
     RemoveTrayIcon();
     DiscardDeviceResources();
     if (hwnd_) DestroyWindow(hwnd_);
+    if (hwndBackdrop_) DestroyWindow(hwndBackdrop_);
+}
+
+void OverlayWindow::HotCornerThunk(void* ctx) {
+    auto* self = static_cast<OverlayWindow*>(ctx);
+    if (!self) return;
+    if (self->spotlight_.IsVisible()) self->spotlight_.Hide();
+    if (!self->visible_) self->ShowLauncher();
 }
 
 bool OverlayWindow::Initialize(HINSTANCE instance, const AppConfig& config) {
     instance_ = instance;
     config_ = config;
 
-    HRESULT hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, d2dFactory_.GetAddressOf());
-    if (FAILED(hr)) return false;
-    hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
-                             reinterpret_cast<IUnknown**>(dwriteFactory_.GetAddressOf()));
-    if (FAILED(hr)) return false;
+    if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, d2dFactory_.GetAddressOf()))) return false;
+    if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                                   reinterpret_cast<IUnknown**>(dwriteFactory_.GetAddressOf())))) {
+        return false;
+    }
 
-    if (!CreateUiWindow()) return false;
+    if (!CreateWindows()) return false;
+    if (!spotlight_.Initialize(instance, hwnd_)) return false;
+
     AddTrayIcon();
     EnsureHotkey(true);
-    RescanApps();
+    ReloadLibrary();
+    spotlight_.SetApps(&allApps_);
+
+    hotCorner_.Configure(config_.hotCorner);
+    hotCorner_.SetCallback(&OverlayWindow::HotCornerThunk, this);
+    hotCorner_.Start(hwnd_, kTimerHotCorner);
     return true;
 }
 
-bool OverlayWindow::CreateUiWindow() {
-    WNDCLASSEXW wc{sizeof(wc)};
-    wc.style = CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS;
-    wc.lpfnWndProc = WndProc;
-    wc.hInstance = instance_;
-    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.lpszClassName = L"OrbitOverlayWindow";
-    wc.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
-    if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
+bool OverlayWindow::CreateWindows() {
+    WNDCLASSEXW backdropWc{sizeof(backdropWc)};
+    backdropWc.lpfnWndProc = BackdropProc;
+    backdropWc.hInstance = instance_;
+    backdropWc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    backdropWc.lpszClassName = L"OrbitBackdrop";
+    backdropWc.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
+    RegisterClassExW(&backdropWc);
 
-    hwnd_ = CreateWindowExW(
-        WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
-        wc.lpszClassName,
-        L"Orbit",
-        WS_POPUP,
-        0, 0, 100, 100,
-        nullptr, nullptr, instance_, this);
+    WNDCLASSEXW panelWc{sizeof(panelWc)};
+    panelWc.style = CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS;
+    panelWc.lpfnWndProc = PanelProc;
+    panelWc.hInstance = instance_;
+    panelWc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    panelWc.lpszClassName = L"OrbitOverlayWindow";
+    panelWc.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+    if (!RegisterClassExW(&panelWc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
 
+    hwndBackdrop_ = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"OrbitBackdrop", L"",
+                                    WS_POPUP, 0, 0, 100, 100, nullptr, nullptr, instance_, this);
+    if (!hwndBackdrop_) return false;
+    SetLayeredWindowAttributes(hwndBackdrop_, 0, 90, LWA_ALPHA);
+
+    hwnd_ = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"OrbitOverlayWindow", L"Orbit", WS_POPUP, 0, 0,
+                            kPanelW, kPanelH, nullptr, nullptr, instance_, this);
     return hwnd_ != nullptr;
 }
 
@@ -88,7 +110,22 @@ int OverlayWindow::Run() {
     return static_cast<int>(msg.wParam);
 }
 
-LRESULT CALLBACK OverlayWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+LRESULT CALLBACK OverlayWindow::BackdropProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (msg == WM_NCCREATE) {
+        auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
+        return TRUE;
+    }
+    auto* self = reinterpret_cast<OverlayWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (!self) return DefWindowProcW(hwnd, msg, wParam, lParam);
+    if (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN) {
+        self->HideLauncher();
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+LRESULT CALLBACK OverlayWindow::PanelProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     OverlayWindow* self = nullptr;
     if (msg == WM_NCCREATE) {
         auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
@@ -99,20 +136,32 @@ LRESULT CALLBACK OverlayWindow::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
         self = reinterpret_cast<OverlayWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     }
     if (!self) return DefWindowProcW(hwnd, msg, wParam, lParam);
-    return self->HandleMessage(msg, wParam, lParam);
+    return self->HandlePanelMessage(msg, wParam, lParam);
 }
 
-LRESULT OverlayWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
+LRESULT OverlayWindow::HandlePanelMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
     case WM_DESTROY:
         EnsureHotkey(false);
+        hotCorner_.Stop(hwnd_, kTimerHotCorner);
         RemoveTrayIcon();
         PostQuitMessage(0);
         return 0;
     case WM_HOTKEY:
-        if (wParam == kHotkeyId) {
-            if (visible_) HideLauncher();
-            else ShowLauncher();
+        if (wParam == kHotkeyId) ShowSpotlight();
+        return 0;
+    case WM_TIMER:
+        if (wParam == kTimerHotCorner) {
+            if (!visible_ && !spotlight_.IsVisible()) hotCorner_.OnTimer();
+            return 0;
+        }
+        if (wParam == kTimerRender) {
+            pageAnim_ = Lerp(pageAnim_, static_cast<float>(currentPage_), 0.28f);
+            if (std::fabs(pageAnim_ - static_cast<float>(currentPage_)) < 0.01f) {
+                pageAnim_ = static_cast<float>(currentPage_);
+                KillTimer(hwnd_, kTimerRender);
+            }
+            InvalidateRect(hwnd_, nullptr, FALSE);
         }
         return 0;
     case WM_TRAY:
@@ -125,9 +174,6 @@ LRESULT OverlayWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_SIZE:
         OnResize(LOWORD(lParam), HIWORD(lParam));
         return 0;
-    case WM_DISPLAYCHANGE:
-        if (visible_) ShowLauncher();
-        return 0;
     case WM_PAINT: {
         PAINTSTRUCT ps;
         BeginPaint(hwnd_, &ps);
@@ -135,25 +181,12 @@ LRESULT OverlayWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         EndPaint(hwnd_, &ps);
         return 0;
     }
-    case WM_TIMER:
-        if (wParam == kTimerRender) {
-            pageAnim_ = Lerp(pageAnim_, static_cast<float>(currentPage_), 0.28f);
-            if (std::fabs(pageAnim_ - static_cast<float>(currentPage_)) < 0.01f) {
-                pageAnim_ = static_cast<float>(currentPage_);
-                KillTimer(hwnd_, kTimerRender);
-            }
-            InvalidateRect(hwnd_, nullptr, FALSE);
-        }
-        return 0;
     case WM_MOUSEMOVE: {
-        float x = static_cast<float>(GET_X_LPARAM(lParam));
-        float y = static_cast<float>(GET_Y_LPARAM(lParam));
         if (!trackingMouse_) {
             TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hwnd_, 0};
             TrackMouseEvent(&tme);
             trackingMouse_ = true;
         }
-        (void)x; (void)y;
         InvalidateRect(hwnd_, nullptr, FALSE);
         return 0;
     }
@@ -183,6 +216,10 @@ LRESULT OverlayWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             InvalidateRect(hwnd_, nullptr, FALSE);
             return 0;
         }
+        if (HitTestAddButton(x, y)) {
+            PromptAddItem();
+            return 0;
+        }
         int dot = HitTestPageDot(x, y);
         if (dot >= 0) {
             currentPage_ = dot;
@@ -191,12 +228,20 @@ LRESULT OverlayWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
         if (auto* item = HitTestItem(x, y)) {
-            if (item->isFolder) OpenFolder(item);
+            if (item->isAddButton) PromptAddItem();
+            else if (item->isFolder) OpenFolder(item);
             else LaunchItem(*item);
-            return 0;
         }
-        // Empty area closes launcher (LaunchPad feel)
-        HideLauncher();
+        return 0;
+    }
+    case WM_RBUTTONUP: {
+        float x = static_cast<float>(GET_X_LPARAM(lParam));
+        float y = static_cast<float>(GET_Y_LPARAM(lParam));
+        if (auto* item = HitTestItem(x, y); item && !item->isAddButton) {
+            POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            ClientToScreen(hwnd_, &pt);
+            ShowItemContextMenu(item, pt);
+        }
         return 0;
     }
     case WM_MOUSEWHEEL: {
@@ -214,30 +259,59 @@ LRESULT OverlayWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_KEYDOWN:
         OnKeyDown(wParam);
         return 0;
-    case WM_SETFOCUS:
-        searchFocused_ = true;
+    case WM_DROPFILES: {
+        auto drop = reinterpret_cast<HDROP>(wParam);
+        UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+        bool added = false;
+        for (UINT i = 0; i < count; ++i) {
+            wchar_t path[MAX_PATH]{};
+            DragQueryFileW(drop, i, path, MAX_PATH);
+            if (auto item = AppLibrary::FromPath(path)) {
+                allApps_.push_back(std::move(*item));
+                added = true;
+            }
+        }
+        DragFinish(drop);
+        if (added) {
+            PersistLibrary();
+            ApplyFilter();
+            InvalidateRect(hwnd_, nullptr, FALSE);
+        }
         return 0;
+    }
     default:
         return DefWindowProcW(hwnd_, msg, wParam, lParam);
     }
 }
 
-void OverlayWindow::ShowLauncher() {
-    MONITORINFO mi{sizeof(mi)};
-    HMONITOR mon = MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY);
-    GetMonitorInfoW(mon, &mi);
-    RECT rc = mi.rcMonitor;
-
-    if (config_.ui.showAllMonitors) {
-        rc.left = GetSystemMetrics(SM_XVIRTUALSCREEN);
-        rc.top = GetSystemMetrics(SM_YVIRTUALSCREEN);
-        rc.right = rc.left + GetSystemMetrics(SM_CXVIRTUALSCREEN);
-        rc.bottom = rc.top + GetSystemMetrics(SM_CYVIRTUALSCREEN);
+void OverlayWindow::ShowSpotlight() {
+    if (visible_) HideLauncher();
+    if (spotlight_.IsVisible()) spotlight_.Hide();
+    else {
+        spotlight_.SetApps(&allApps_);
+        spotlight_.Show();
     }
+}
 
-    SetWindowPos(hwnd_, HWND_TOPMOST, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,
-                 SWP_SHOWWINDOW);
-    EnableAcrylicBlur(hwnd_, 160, RGB(18, 18, 22));
+void OverlayWindow::ShowLauncher() {
+    if (spotlight_.IsVisible()) spotlight_.Hide();
+
+    MONITORINFO mi{sizeof(mi)};
+    GetMonitorInfoW(MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY), &mi);
+    const RECT& monRc = mi.rcMonitor;
+
+    SetWindowPos(hwndBackdrop_, HWND_TOPMOST, monRc.left, monRc.top, monRc.right - monRc.left,
+                 monRc.bottom - monRc.top, SWP_SHOWWINDOW);
+
+    int panelW = (std::min)(kPanelW, static_cast<int>((monRc.right - monRc.left) * 0.82));
+    int panelH = (std::min)(kPanelH, static_cast<int>((monRc.bottom - monRc.top) * 0.78));
+    int x = monRc.left + ((monRc.right - monRc.left) - panelW) / 2;
+    int y = monRc.top + ((monRc.bottom - monRc.top) - panelH) / 2;
+
+    SetWindowPos(hwnd_, HWND_TOPMOST, x, y, panelW, panelH, SWP_SHOWWINDOW);
+    EnableGlassEffect(hwnd_);
+    DragAcceptFiles(hwnd_, TRUE);
+
     visible_ = true;
     searchFocused_ = true;
     query_.clear();
@@ -247,6 +321,7 @@ void OverlayWindow::ShowLauncher() {
     ApplyFilter();
     CreateDeviceResources();
     Layout();
+    ShowWindow(hwndBackdrop_, SW_SHOWNA);
     ShowWindow(hwnd_, SW_SHOW);
     SetForegroundWindow(hwnd_);
     SetFocus(hwnd_);
@@ -257,18 +332,20 @@ void OverlayWindow::HideLauncher() {
     visible_ = false;
     openFolder_ = nullptr;
     ShowWindow(hwnd_, SW_HIDE);
-    DisableAcrylicBlur(hwnd_);
+    ShowWindow(hwndBackdrop_, SW_HIDE);
+    DisableGlassEffect(hwnd_);
+    hotCorner_.NotifyClosed();
 }
 
 void OverlayWindow::EnsureHotkey(bool enable) {
     if (!hwnd_) return;
     UnregisterHotKey(hwnd_, kHotkeyId);
     if (enable) {
-        if (!RegisterHotKey(hwnd_, kHotkeyId, config_.hotkey.modifiers | MOD_NOREPEAT, config_.hotkey.vk)) {
-            // Fallback: Ctrl+Alt+Space if Ctrl+Space taken
+        auto& hk = config_.spotlightHotkey;
+        if (!RegisterHotKey(hwnd_, kHotkeyId, hk.modifiers | MOD_NOREPEAT, hk.vk)) {
             RegisterHotKey(hwnd_, kHotkeyId, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_SPACE);
-            config_.hotkey.modifiers = MOD_CONTROL | MOD_ALT;
-            config_.hotkey.vk = VK_SPACE;
+            config_.spotlightHotkey.modifiers = MOD_CONTROL | MOD_ALT;
+            config_.spotlightHotkey.vk = VK_SPACE;
         }
     }
 }
@@ -284,16 +361,34 @@ void OverlayWindow::RemoveTrayIcon() {
     Shell_NotifyIconW(NIM_DELETE, &nid);
 }
 
+void OverlayWindow::CycleHotCorner() {
+    switch (config_.hotCorner.corner) {
+    case HotCornerPosition::TopLeft: config_.hotCorner.corner = HotCornerPosition::TopRight; break;
+    case HotCornerPosition::TopRight: config_.hotCorner.corner = HotCornerPosition::BottomRight; break;
+    case HotCornerPosition::BottomRight: config_.hotCorner.corner = HotCornerPosition::BottomLeft; break;
+    case HotCornerPosition::BottomLeft: config_.hotCorner.corner = HotCornerPosition::Disabled; break;
+    default: config_.hotCorner.corner = HotCornerPosition::TopLeft; break;
+    }
+    hotCorner_.Configure(config_.hotCorner);
+    Config::Save(config_);
+    if (config_.hotCorner.corner == HotCornerPosition::Disabled) hotCorner_.Stop(hwnd_, kTimerHotCorner);
+    else hotCorner_.Start(hwnd_, kTimerHotCorner);
+}
+
 void OverlayWindow::ShowTrayMenu() {
     POINT pt;
     GetCursorPos(&pt);
     HMENU menu = CreatePopupMenu();
-    AppendMenuW(menu, MF_STRING, 1, L"Orbit'i Aç");
-    AppendMenuW(menu, MF_STRING, 2, L"Uygulamaları Yenile");
+    AppendMenuW(menu, MF_STRING, 1, L"LaunchPad'i Aç");
+    AppendMenuW(menu, MF_STRING, 2, L"Spotlight'ı Aç");
+    AppendMenuW(menu, MF_STRING, 3, L"Kısayol Ekle…");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    std::wstring hk = L"Kısayol: " + Config::HotkeyLabel(config_.hotkey);
+    std::wstring corner = L"Köşe: " + Config::CornerLabel(config_.hotCorner.corner) + L" (değiştir)";
+    AppendMenuW(menu, MF_STRING, 4, corner.c_str());
+    std::wstring hk = L"Spotlight: " + Config::HotkeyLabel(config_.spotlightHotkey);
     AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, hk.c_str());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, 5, L"Varsayılan kısayollara sıfırla");
     AppendMenuW(menu, MF_STRING, 9, L"Çıkış");
 
     SetForegroundWindow(hwnd_);
@@ -302,45 +397,66 @@ void OverlayWindow::ShowTrayMenu() {
     PostMessageW(hwnd_, WM_NULL, 0, 0);
 
     if (cmd == 1) ShowLauncher();
-    else if (cmd == 2) {
-        RescanApps();
+    else if (cmd == 2) ShowSpotlight();
+    else if (cmd == 3) {
+        ShowLauncher();
+        PromptAddItem();
+    } else if (cmd == 4) {
+        CycleHotCorner();
+    } else if (cmd == 5) {
+        allApps_ = AppLibrary::DefaultItems();
+        PersistLibrary();
+        ApplyFilter();
         if (visible_) InvalidateRect(hwnd_, nullptr, FALSE);
     } else if (cmd == 9) {
         DestroyWindow(hwnd_);
     }
 }
 
-void OverlayWindow::RescanApps() {
-    allApps_ = AppScanner::Scan();
+void OverlayWindow::ShowItemContextMenu(AppItem* item, POINT screenPt) {
+    HMENU menu = CreatePopupMenu();
+    AppendMenuW(menu, MF_STRING, 1, L"Aç");
+    AppendMenuW(menu, MF_STRING, 2, L"Orbit'ten Kaldır");
+    int cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, screenPt.x, screenPt.y, 0, hwnd_, nullptr);
+    DestroyMenu(menu);
+    if (cmd == 1) LaunchItem(*item);
+    else if (cmd == 2) RemoveItem(item);
+}
+
+void OverlayWindow::ReloadLibrary() {
+    allApps_ = AppLibrary::LoadOrCreateDefaults();
     ApplyFilter();
+}
+
+void OverlayWindow::PersistLibrary() {
+    AppLibrary::Save(allApps_);
 }
 
 void OverlayWindow::ApplyFilter() {
     filtered_.clear();
     openFolder_ = nullptr;
     for (auto& app : allApps_) {
-        if (query_.empty()) {
-            filtered_.push_back(&app);
-            continue;
-        }
-        if (ContainsInsensitive(app.name, query_)) {
+        if (query_.empty() || ContainsInsensitive(app.name, query_)) {
             filtered_.push_back(&app);
             continue;
         }
         if (app.isFolder) {
             for (auto& c : app.children) {
-                if (ContainsInsensitive(c.name, query_)) {
-                    filtered_.push_back(&c);
-                }
+                if (ContainsInsensitive(c.name, query_)) filtered_.push_back(&c);
             }
         }
     }
+    if (query_.empty()) filtered_.push_back(&addButton_);
     currentPage_ = 0;
     pageAnim_ = 0.f;
     Layout();
 }
 
 void OverlayWindow::LaunchItem(const AppItem& item) {
+    if (item.isAddButton) {
+        PromptAddItem();
+        return;
+    }
     if (item.isFolder) {
         OpenFolder(const_cast<AppItem*>(&item));
         return;
@@ -352,9 +468,7 @@ void OverlayWindow::LaunchItem(const AppItem& item) {
     sei.lpFile = item.targetPath.c_str();
     if (!item.workingDir.empty()) sei.lpDirectory = item.workingDir.c_str();
     sei.nShow = SW_SHOWNORMAL;
-    if (ShellExecuteExW(&sei)) {
-        HideLauncher();
-    }
+    if (ShellExecuteExW(&sei)) HideLauncher();
 }
 
 void OverlayWindow::OpenFolder(AppItem* folder) {
@@ -368,9 +482,40 @@ void OverlayWindow::CloseFolder() {
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
+void OverlayWindow::PromptAddItem() {
+    wchar_t file[MAX_PATH]{};
+    OPENFILENAMEW ofn{sizeof(ofn)};
+    ofn.hwndOwner = hwnd_;
+    ofn.lpstrFilter = L"Uygulama / Kısayol\0*.lnk;*.exe;*.bat;*.cmd\0Tüm Dosyalar\0*.*\0";
+    ofn.lpstrFile = file;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER;
+    ofn.lpstrTitle = L"Orbit'e kısayol ekle";
+    if (!GetOpenFileNameW(&ofn)) return;
+    if (auto item = AppLibrary::FromPath(file)) {
+        allApps_.push_back(std::move(*item));
+        PersistLibrary();
+        ApplyFilter();
+        InvalidateRect(hwnd_, nullptr, FALSE);
+    }
+}
+
+void OverlayWindow::RemoveItem(AppItem* item) {
+    if (!item || item->isAddButton) return;
+    allApps_.erase(std::remove_if(allApps_.begin(), allApps_.end(),
+                                  [&](const AppItem& a) {
+                                      return &a == item ||
+                                             (a.targetPath == item->targetPath && a.name == item->name);
+                                  }),
+                   allApps_.end());
+    PersistLibrary();
+    ApplyFilter();
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
 void OverlayWindow::OnChar(wchar_t ch) {
     if (!visible_) return;
-    if (ch == 8) {  // backspace
+    if (ch == 8) {
         if (!query_.empty()) {
             query_.pop_back();
             ApplyFilter();
@@ -378,7 +523,7 @@ void OverlayWindow::OnChar(wchar_t ch) {
         }
         return;
     }
-    if (ch == 27) return;  // escape handled in keydown
+    if (ch == 27) return;
     if (ch >= 32) {
         query_.push_back(ch);
         ApplyFilter();
@@ -400,12 +545,10 @@ void OverlayWindow::OnKeyDown(WPARAM vk) {
         return;
     }
     if (vk == VK_RETURN) {
-        if (!filtered_.empty()) {
-            // Launch first item on current page
-            int perPage = config_.ui.columns * config_.ui.rows;
-            int idx = currentPage_ * perPage;
-            if (idx >= 0 && idx < static_cast<int>(filtered_.size())) {
-                LaunchItem(*filtered_[idx]);
+        for (auto* item : filtered_) {
+            if (item->pageIndex == currentPage_ && !item->isAddButton) {
+                LaunchItem(*item);
+                return;
             }
         }
         return;
@@ -422,12 +565,6 @@ void OverlayWindow::OnKeyDown(WPARAM vk) {
             currentPage_++;
             SetTimer(hwnd_, kTimerRender, 16, nullptr);
         }
-        return;
-    }
-    if (vk == VK_DELETE && (GetKeyState(VK_CONTROL) & 0x8000)) {
-        query_.clear();
-        ApplyFilter();
-        InvalidateRect(hwnd_, nullptr, FALSE);
     }
 }
 
@@ -441,48 +578,37 @@ bool OverlayWindow::CreateDeviceResources() {
     if (rt_) return true;
     RECT rc{};
     GetClientRect(hwnd_, &rc);
-    D2D1_SIZE_U size = D2D1::SizeU(rc.right - rc.left, rc.bottom - rc.top);
-    HRESULT hr = d2dFactory_->CreateHwndRenderTarget(
-        D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT,
-                                     D2D1::PixelFormat(DXGI_FORMAT_UNKNOWN, D2D1_ALPHA_MODE_PREMULTIPLIED)),
-        D2D1::HwndRenderTargetProperties(hwnd_, size),
-        &rt_);
-    if (FAILED(hr)) return false;
+    if (FAILED(d2dFactory_->CreateHwndRenderTarget(
+            D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT,
+                                         D2D1::PixelFormat(DXGI_FORMAT_UNKNOWN, D2D1_ALPHA_MODE_PREMULTIPLIED)),
+            D2D1::HwndRenderTargetProperties(hwnd_, D2D1::SizeU(rc.right, rc.bottom)), &rt_))) {
+        return false;
+    }
 
     rt_->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 0.95f), &brushWhite_);
     rt_->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 0.45f), &brushDim_);
     rt_->CreateSolidColorBrush(D2D1::ColorF(0.45f, 0.72f, 1.f, 1.f), &brushAccent_);
-    rt_->CreateSolidColorBrush(D2D1::ColorF(0.08f, 0.08f, 0.1f, 0.72f), &brushPanel_);
+    rt_->CreateSolidColorBrush(D2D1::ColorF(0.08f, 0.08f, 0.1f, 0.55f), &brushPanel_);
     rt_->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 0.14f), &brushSearchBg_);
 
-    dwriteFactory_->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                                     DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 28.f, L"tr-TR",
-                                     &fontTitle_);
-    dwriteFactory_->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
-                                     DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 12.f, L"tr-TR",
-                                     &fontLabel_);
-    dwriteFactory_->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
-                                     DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 18.f, L"tr-TR",
-                                     &fontSearch_);
-    dwriteFactory_->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
-                                     DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 13.f, L"tr-TR",
-                                     &fontHint_);
+    dwriteFactory_->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL,
+                                     DWRITE_FONT_STRETCH_NORMAL, 22.f, L"tr-TR", &fontTitle_);
+    dwriteFactory_->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+                                     DWRITE_FONT_STRETCH_NORMAL, 12.f, L"tr-TR", &fontLabel_);
+    dwriteFactory_->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+                                     DWRITE_FONT_STRETCH_NORMAL, 16.f, L"tr-TR", &fontSearch_);
+    dwriteFactory_->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+                                     DWRITE_FONT_STRETCH_NORMAL, 12.f, L"tr-TR", &fontHint_);
     if (fontLabel_) {
         fontLabel_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-        fontLabel_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
         fontLabel_->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
     }
-    if (fontTitle_) {
-        fontTitle_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-    }
-    if (fontSearch_) {
-        fontSearch_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-    }
+    if (fontTitle_) fontTitle_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+    if (fontSearch_) fontSearch_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     if (fontHint_) {
         fontHint_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
         fontHint_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     }
-
     icons_ = std::make_unique<IconCache>(rt_.Get());
     return true;
 }
@@ -516,10 +642,9 @@ void OverlayWindow::Layout() {
     float w = static_cast<float>(rc.right - rc.left);
     float h = static_cast<float>(rc.bottom - rc.top);
 
-    float searchW = (std::min)(520.f, w * 0.45f);
-    searchRect_ = D2D1::RectF((w - searchW) * 0.5f, kTopMargin, (w + searchW) * 0.5f, kTopMargin + kSearchHeight);
-
-    gridRect_ = D2D1::RectF(w * 0.08f, searchRect_.bottom + 36.f, w * 0.92f, h - kBottomMargin);
+    float searchW = (std::min)(420.f, w * 0.48f);
+    searchRect_ = D2D1::RectF((w - searchW) * 0.5f, 56.f, (w + searchW) * 0.5f, 56.f + kSearchHeight);
+    gridRect_ = D2D1::RectF(48.f, searchRect_.bottom + 28.f, w - 48.f, h - 48.f);
 
     int cols = (std::max)(1, config_.ui.columns);
     int rows = (std::max)(1, config_.ui.rows);
@@ -529,6 +654,7 @@ void OverlayWindow::Layout() {
 
     float cellW = (gridRect_.right - gridRect_.left) / cols;
     float cellH = (gridRect_.bottom - gridRect_.top) / rows;
+    addButtonRect_ = {};
 
     for (size_t i = 0; i < filtered_.size(); ++i) {
         auto* item = filtered_[i];
@@ -537,45 +663,26 @@ void OverlayWindow::Layout() {
         int c = local % cols;
         int r = local / cols;
         item->pageIndex = page;
-
         float cx = gridRect_.left + (c + 0.5f) * cellW;
-        float cy = gridRect_.top + (r + 0.5f) * cellH - 8.f;
+        float cy = gridRect_.top + (r + 0.5f) * cellH - 6.f;
         float half = kIconSize * 0.5f;
-        item->bounds = D2D1::RectF(cx - half - kCellPadX, cy - half - 8.f,
-                                   cx + half + kCellPadX, cy + half + kLabelHeight + kCellPadY);
-        // Store icon center in bounds via slightly tighter icon rect in render
+        item->bounds = D2D1::RectF(cx - half - 16.f, cy - half - 8.f, cx + half + 16.f, cy + half + kLabelHeight + 16.f);
+        if (item->isAddButton) addButtonRect_ = item->bounds;
     }
 
     if (openFolder_) {
-        float pw = (std::min)(720.f, w * 0.7f);
-        float ph = (std::min)(480.f, h * 0.55f);
+        float pw = (std::min)(640.f, w * 0.82f);
+        float ph = (std::min)(420.f, h * 0.7f);
         folderPanelRect_ = D2D1::RectF((w - pw) * 0.5f, (h - ph) * 0.5f, (w + pw) * 0.5f, (h + ph) * 0.5f);
-
-        const int fcols = 5;
-        float pad = 28.f;
-        float iw = (folderPanelRect_.right - folderPanelRect_.left - pad * 2) / fcols;
-        float top = folderPanelRect_.top + 64.f;
-        for (size_t i = 0; i < openFolder_->children.size(); ++i) {
-            int c = static_cast<int>(i) % fcols;
-            int r = static_cast<int>(i) / fcols;
-            float cx = folderPanelRect_.left + pad + (c + 0.5f) * iw;
-            float cy = top + r * (kIconSize + kLabelHeight + 24.f) + kIconSize * 0.5f;
-            float half = kIconSize * 0.5f;
-            openFolder_->children[i].bounds =
-                D2D1::RectF(cx - half - 10.f, cy - half - 4.f, cx + half + 10.f, cy + half + kLabelHeight + 8.f);
-        }
     }
 }
 
 AppItem* OverlayWindow::HitTestItem(float x, float y) {
     for (auto* item : filtered_) {
         if (item->pageIndex != currentPage_) continue;
-        // Icon-centric hit: shrink to icon+label area visually around center
         float cx = (item->bounds.left + item->bounds.right) * 0.5f;
         float cy = item->bounds.top + 8.f + kIconSize * 0.5f;
-        D2D1_RECT_F hit = D2D1::RectF(cx - kIconSize * 0.7f, cy - kIconSize * 0.7f,
-                                      cx + kIconSize * 0.7f, cy + kIconSize * 0.7f + kLabelHeight);
-        if (PtInRectF(hit, x, y)) return item;
+        if (PtInRectF(D2D1::RectF(cx - 48.f, cy - 48.f, cx + 48.f, cy + 70.f), x, y)) return item;
     }
     return nullptr;
 }
@@ -585,24 +692,21 @@ int OverlayWindow::HitTestPageDot(float x, float y) {
     GetClientRect(hwnd_, &rc);
     float w = static_cast<float>(rc.right);
     float h = static_cast<float>(rc.bottom);
-    float spacing = 16.f;
+    float spacing = 14.f;
     float total = (pageCount_ - 1) * spacing;
     float startX = (w - total) * 0.5f;
-    float cy = h - 28.f;
+    float cy = h - 22.f;
     for (int i = 0; i < pageCount_; ++i) {
-        float cx = startX + i * spacing;
-        if (std::hypot(x - cx, y - cy) <= 10.f) return i;
+        if (std::hypot(x - (startX + i * spacing), y - cy) <= 9.f) return i;
     }
     return -1;
 }
 
-bool OverlayWindow::HitTestSearch(float x, float y) const {
-    return PtInRectF(searchRect_, x, y);
-}
+bool OverlayWindow::HitTestSearch(float x, float y) const { return PtInRectF(searchRect_, x, y); }
+bool OverlayWindow::HitTestAddButton(float x, float y) const { return PtInRectF(addButtonRect_, x, y); }
 
 void OverlayWindow::Render() {
-    if (!visible_) return;
-    if (!CreateDeviceResources()) return;
+    if (!visible_ || !CreateDeviceResources()) return;
 
     POINT cursor{};
     GetCursorPos(&cursor);
@@ -611,148 +715,90 @@ void OverlayWindow::Render() {
     float my = static_cast<float>(cursor.y);
 
     rt_->BeginDraw();
-    // Transparent clear so acrylic shows through
-    rt_->Clear(D2D1::ColorF(0.05f, 0.05f, 0.07f, 0.35f));
+    rt_->Clear(D2D1::ColorF(0.10f, 0.12f, 0.16f, 0.70f));
 
     RECT rc{};
     GetClientRect(hwnd_, &rc);
     float w = static_cast<float>(rc.right);
     float h = static_cast<float>(rc.bottom);
 
-    // Brand
-    brushWhite_->SetOpacity(0.9f);
-    rt_->DrawTextW(L"Orbit", 5, fontTitle_.Get(), D2D1::RectF(0, 18, w, 56), brushWhite_.Get());
+    brushWhite_->SetOpacity(0.22f);
+    rt_->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f), 20.f, 20.f),
+                              brushWhite_.Get(), 1.2f);
 
-    // Search box
-    D2D1_ROUNDED_RECT searchRR = D2D1::RoundedRect(searchRect_, 22.f, 22.f);
-    brushSearchBg_->SetOpacity(searchFocused_ ? 0.22f : 0.14f);
+    brushWhite_->SetOpacity(0.95f);
+    rt_->DrawTextW(L"Orbit", 5, fontTitle_.Get(), D2D1::RectF(28.f, 18.f, 200.f, 48.f), brushWhite_.Get());
+    brushDim_->SetOpacity(0.7f);
+    const wchar_t* subtitle = L"Uygulamalar";
+    rt_->DrawTextW(subtitle, static_cast<UINT32>(wcslen(subtitle)), fontHint_.Get(),
+                   D2D1::RectF(28.f, 42.f, 220.f, 60.f), brushDim_.Get());
+
+    D2D1_ROUNDED_RECT searchRR = D2D1::RoundedRect(searchRect_, 20.f, 20.f);
+    brushSearchBg_->SetOpacity(searchFocused_ ? 0.20f : 0.12f);
     rt_->FillRoundedRectangle(searchRR, brushSearchBg_.Get());
-    brushWhite_->SetOpacity(0.35f);
+    brushWhite_->SetOpacity(0.28f);
     rt_->DrawRoundedRectangle(searchRR, brushWhite_.Get(), 1.f);
 
     std::wstring searchText = query_.empty() ? L"Uygulama ara…" : query_;
-    brushWhite_->SetOpacity(query_.empty() ? 0.45f : 0.95f);
-    D2D1_RECT_F textRc = D2D1::RectF(searchRect_.left + 18.f, searchRect_.top, searchRect_.right - 18.f, searchRect_.bottom);
-    rt_->DrawTextW(searchText.c_str(), static_cast<UINT32>(searchText.size()), fontSearch_.Get(), textRc, brushWhite_.Get());
+    brushWhite_->SetOpacity(query_.empty() ? 0.42f : 0.95f);
+    rt_->DrawTextW(searchText.c_str(), static_cast<UINT32>(searchText.size()), fontSearch_.Get(),
+                   D2D1::RectF(searchRect_.left + 16.f, searchRect_.top, searchRect_.right - 16.f, searchRect_.bottom),
+                   brushWhite_.Get());
 
-    // Hint
-    std::wstring hint = Config::HotkeyLabel(config_.hotkey) + L"  ·  Esc kapat  ·  Fare tekeri sayfa";
-    brushDim_->SetOpacity(0.7f);
-    rt_->DrawTextW(hint.c_str(), static_cast<UINT32>(hint.size()), fontHint_.Get(),
-                   D2D1::RectF(0, searchRect_.bottom + 8.f, w, searchRect_.bottom + 30.f), brushDim_.Get());
+    float pageWidth = gridRect_.right - gridRect_.left + 32.f;
+    for (auto* item : filtered_) {
+        if (item->pageIndex < currentPage_ - 1 || item->pageIndex > currentPage_ + 1) continue;
+        float cx = (item->bounds.left + item->bounds.right) * 0.5f +
+                   (static_cast<float>(item->pageIndex) - pageAnim_) * pageWidth;
+        float cy = item->bounds.top + 8.f + kIconSize * 0.5f;
+        bool hover = !openFolder_ && std::fabs(static_cast<float>(item->pageIndex) - pageAnim_) < 0.1f &&
+                     PtInRectF(D2D1::RectF(cx - 48, cy - 48, cx + 48, cy + 70), mx, my);
+        float icon = kIconSize * (hover ? 1.08f : 1.f);
+        D2D1_RECT_F iconRc = D2D1::RectF(cx - icon * 0.5f, cy - icon * 0.5f, cx + icon * 0.5f, cy + icon * 0.5f);
 
-    if (filtered_.empty()) {
-        brushWhite_->SetOpacity(0.55f);
-        const wchar_t* empty = L"Uygulama bulunamadı";
-        rt_->DrawTextW(empty, static_cast<UINT32>(wcslen(empty)), fontSearch_.Get(),
-                       D2D1::RectF(0, h * 0.45f, w, h * 0.45f + 40.f), brushWhite_.Get());
-    } else {
-        float pageWidth = gridRect_.right - gridRect_.left + 40.f;
-        float offset = (pageAnim_ - static_cast<float>(currentPage_)) * pageWidth;
-
-        for (auto* item : filtered_) {
-            if (item->pageIndex < currentPage_ - 1 || item->pageIndex > currentPage_ + 1) continue;
-
-            float pageShift = (static_cast<float>(item->pageIndex) - pageAnim_) * pageWidth;
-            float cx = (item->bounds.left + item->bounds.right) * 0.5f + pageShift - offset * 0.0f;
-            // Use pageAnim based shift from layout coords that were computed for absolute pages
-            cx = (item->bounds.left + item->bounds.right) * 0.5f +
-                 (static_cast<float>(item->pageIndex) - pageAnim_) * pageWidth;
-            float cy = item->bounds.top + 8.f + kIconSize * 0.5f;
-
-            bool hover = !openFolder_ && std::fabs(static_cast<float>(item->pageIndex) - pageAnim_) < 0.1f &&
-                         PtInRectF(D2D1::RectF(cx - 48, cy - 48, cx + 48, cy + 70), mx, my);
-            float scale = hover ? 1.08f : 1.f;
-            float icon = kIconSize * scale;
-            D2D1_RECT_F iconRc = D2D1::RectF(cx - icon * 0.5f, cy - icon * 0.5f, cx + icon * 0.5f, cy + icon * 0.5f);
-
-            if (hover) {
-                D2D1_ROUNDED_RECT glow = D2D1::RoundedRect(
-                    D2D1::RectF(cx - 46, cy - 46, cx + 46, cy + 58), 18.f, 18.f);
-                brushSearchBg_->SetOpacity(0.18f);
-                rt_->FillRoundedRectangle(glow, brushSearchBg_.Get());
-            }
-
-            if (icons_) {
-                auto* bmp = icons_->Get(item->iconPath.empty() ? item->targetPath : item->iconPath, item->isFolder);
-                if (bmp) {
-                    rt_->DrawBitmap(bmp, iconRc, 1.f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
-                } else {
-                    brushAccent_->SetOpacity(0.9f);
-                    rt_->FillRoundedRectangle(D2D1::RoundedRect(iconRc, 14.f, 14.f), brushAccent_.Get());
-                }
-            }
-
-            if (item->isFolder) {
-                // Small badge
-                D2D1_ELLIPSE badge = D2D1::Ellipse(D2D1::Point2F(iconRc.right - 4.f, iconRc.top + 4.f), 7.f, 7.f);
-                brushAccent_->SetOpacity(1.f);
-                rt_->FillEllipse(badge, brushAccent_.Get());
-            }
-
-            brushWhite_->SetOpacity(0.92f);
-            D2D1_RECT_F labelRc = D2D1::RectF(cx - 54.f, iconRc.bottom + 6.f, cx + 54.f, iconRc.bottom + 6.f + kLabelHeight);
-            rt_->DrawTextW(item->name.c_str(), static_cast<UINT32>(item->name.size()), fontLabel_.Get(), labelRc,
-                           brushWhite_.Get());
+        if (hover) {
+            brushSearchBg_->SetOpacity(0.16f);
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx - 50, cy - 50, cx + 50, cy + 62), 18.f, 18.f),
+                                      brushSearchBg_.Get());
         }
+
+        if (item->isAddButton) {
+            brushSearchBg_->SetOpacity(0.14f);
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(iconRc, 18.f, 18.f), brushSearchBg_.Get());
+            brushWhite_->SetOpacity(0.85f);
+            float midX = (iconRc.left + iconRc.right) * 0.5f;
+            float midY = (iconRc.top + iconRc.bottom) * 0.5f;
+            rt_->DrawLine(D2D1::Point2F(midX - 14, midY), D2D1::Point2F(midX + 14, midY), brushWhite_.Get(), 3.f);
+            rt_->DrawLine(D2D1::Point2F(midX, midY - 14), D2D1::Point2F(midX, midY + 14), brushWhite_.Get(), 3.f);
+        } else if (icons_) {
+            auto* bmp = icons_->Get(item->iconPath.empty() ? item->targetPath : item->iconPath, item->isFolder);
+            if (bmp) rt_->DrawBitmap(bmp, iconRc, 1.f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+            else {
+                brushAccent_->SetOpacity(0.9f);
+                rt_->FillRoundedRectangle(D2D1::RoundedRect(iconRc, 16.f, 16.f), brushAccent_.Get());
+            }
+        }
+
+        brushWhite_->SetOpacity(0.92f);
+        rt_->DrawTextW(item->name.c_str(), static_cast<UINT32>(item->name.size()), fontLabel_.Get(),
+                       D2D1::RectF(cx - 56.f, iconRc.bottom + 6.f, cx + 56.f, iconRc.bottom + 6.f + kLabelHeight),
+                       brushWhite_.Get());
     }
 
-    // Page dots
     if (pageCount_ > 1 && !openFolder_) {
-        float spacing = 16.f;
+        float spacing = 14.f;
         float total = (pageCount_ - 1) * spacing;
         float startX = (w - total) * 0.5f;
-        float cy = h - 28.f;
         for (int i = 0; i < pageCount_; ++i) {
-            float cx = startX + i * spacing;
-            float radius = (i == currentPage_) ? 4.5f : 3.2f;
-            brushWhite_->SetOpacity(i == currentPage_ ? 0.95f : 0.35f);
-            rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), radius, radius), brushWhite_.Get());
-        }
-    }
-
-    // Folder panel
-    if (openFolder_) {
-        brushPanel_->SetOpacity(0.55f);
-        rt_->FillRectangle(D2D1::RectF(0, 0, w, h), brushPanel_.Get());
-
-        D2D1_ROUNDED_RECT panel = D2D1::RoundedRect(folderPanelRect_, 24.f, 24.f);
-        brushPanel_->SetOpacity(0.92f);
-        // darker panel fill
-        ComPtr<ID2D1SolidColorBrush> panelBrush;
-        rt_->CreateSolidColorBrush(D2D1::ColorF(0.12f, 0.12f, 0.14f, 0.94f), &panelBrush);
-        rt_->FillRoundedRectangle(panel, panelBrush.Get());
-        brushWhite_->SetOpacity(0.2f);
-        rt_->DrawRoundedRectangle(panel, brushWhite_.Get(), 1.2f);
-
-        brushWhite_->SetOpacity(0.95f);
-        std::wstring title = openFolder_->name;
-        rt_->DrawTextW(title.c_str(), static_cast<UINT32>(title.size()), fontSearch_.Get(),
-                       D2D1::RectF(folderPanelRect_.left, folderPanelRect_.top + 18.f, folderPanelRect_.right,
-                                   folderPanelRect_.top + 52.f),
-                       brushWhite_.Get());
-
-        for (auto& child : openFolder_->children) {
-            float cx = (child.bounds.left + child.bounds.right) * 0.5f;
-            float cy = child.bounds.top + 4.f + kIconSize * 0.5f;
-            bool hover = PtInRectF(child.bounds, mx, my);
-            float icon = kIconSize * (hover ? 1.08f : 1.f);
-            D2D1_RECT_F iconRc = D2D1::RectF(cx - icon * 0.5f, cy - icon * 0.5f, cx + icon * 0.5f, cy + icon * 0.5f);
-            if (icons_) {
-                auto* bmp = icons_->Get(child.iconPath.empty() ? child.targetPath : child.iconPath, false);
-                if (bmp) rt_->DrawBitmap(bmp, iconRc);
-            }
-            brushWhite_->SetOpacity(0.92f);
-            D2D1_RECT_F labelRc = D2D1::RectF(cx - 50.f, iconRc.bottom + 6.f, cx + 50.f, iconRc.bottom + 34.f);
-            rt_->DrawTextW(child.name.c_str(), static_cast<UINT32>(child.name.size()), fontLabel_.Get(), labelRc,
-                           brushWhite_.Get());
+            brushWhite_->SetOpacity(i == currentPage_ ? 0.95f : 0.32f);
+            rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(startX + i * spacing, h - 22.f),
+                                           i == currentPage_ ? 4.2f : 3.f, i == currentPage_ ? 4.2f : 3.f),
+                             brushWhite_.Get());
         }
     }
 
     HRESULT hr = rt_->EndDraw();
-    if (hr == D2DERR_RECREATE_TARGET) {
-        DiscardDeviceResources();
-    }
+    if (hr == D2DERR_RECREATE_TARGET) DiscardDeviceResources();
 }
 
 }  // namespace orbit

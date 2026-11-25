@@ -35,7 +35,7 @@ UINT ParseKey(const std::wstring& s) {
         int n = _wtoi(upper.c_str() + 1);
         if (n >= 1 && n <= 24) return VK_F1 + (n - 1);
     }
-    if (upper.rfind(L"0X", 0) == 0 || (upper.size() > 0 && iswdigit(upper[0]))) {
+    if (upper.rfind(L"0X", 0) == 0 || (!upper.empty() && iswdigit(upper[0]))) {
         return static_cast<UINT>(wcstoul(upper.c_str(), nullptr, 0));
     }
     return VK_SPACE;
@@ -67,31 +67,63 @@ std::wstring KeyToString(UINT vk) {
 void EnsureParentDir(const std::wstring& path) {
     auto pos = path.find_last_of(L"\\/");
     if (pos == std::wstring::npos) return;
-    std::wstring dir = path.substr(0, pos);
-    CreateDirectoryW(dir.c_str(), nullptr);
+    CreateDirectoryW(path.substr(0, pos).c_str(), nullptr);
 }
 
-void ApplyDefaultFileIfMissing(const std::wstring& dest) {
-    if (GetFileAttributesW(dest.c_str()) != INVALID_FILE_ATTRIBUTES) return;
-
-    wchar_t module[MAX_PATH]{};
-    GetModuleFileNameW(nullptr, module, MAX_PATH);
-    std::wstring dir(module);
-    auto slash = dir.find_last_of(L"\\/");
-    if (slash != std::wstring::npos) dir.resize(slash + 1);
-    std::wstring src = dir + L"config.default.ini";
-
+void WriteDefaultConfig(const std::wstring& dest) {
     EnsureParentDir(dest);
-    CopyFileW(src.c_str(), dest.c_str(), TRUE);
-
-    if (GetFileAttributesW(dest.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        std::wofstream out(dest);
-        out << L"; Orbit yapılandırması\n[hotkey]\nmodifiers=CTRL\nkey=SPACE\n\n"
-            << L"[ui]\ncolumns=7\nrows=4\nshow_all_monitors=0\n";
-    }
+    std::wofstream out(dest);
+    out << L"; Orbit yapılandırması\n"
+        << L"[spotlight]\n"
+        << L"modifiers=CTRL\n"
+        << L"key=SPACE\n\n"
+        << L"[hotcorner]\n"
+        << L"; top-left | top-right | bottom-left | bottom-right | off\n"
+        << L"corner=top-left\n"
+        << L"threshold_px=6\n"
+        << L"delay_ms=100\n"
+        << L"cooldown_ms=800\n\n"
+        << L"[ui]\n"
+        << L"columns=5\n"
+        << L"rows=3\n";
 }
 
 }  // namespace
+
+HotCornerPosition Config::ParseCorner(const std::wstring& s) {
+    auto lower = ToLower(Trim(s));
+    if (lower == L"top-left" || lower == L"topleft" || lower == L"tl" || lower == L"sol-ust" || lower == L"solüst")
+        return HotCornerPosition::TopLeft;
+    if (lower == L"top-right" || lower == L"topright" || lower == L"tr" || lower == L"sag-ust" || lower == L"sağ-üst")
+        return HotCornerPosition::TopRight;
+    if (lower == L"bottom-left" || lower == L"bottomleft" || lower == L"bl" || lower == L"sol-alt")
+        return HotCornerPosition::BottomLeft;
+    if (lower == L"bottom-right" || lower == L"bottomright" || lower == L"br" || lower == L"sag-alt" || lower == L"sağ-alt")
+        return HotCornerPosition::BottomRight;
+    if (lower == L"off" || lower == L"disabled" || lower == L"none" || lower == L"kapali" || lower == L"kapalı")
+        return HotCornerPosition::Disabled;
+    return HotCornerPosition::TopLeft;
+}
+
+std::wstring Config::CornerToString(HotCornerPosition c) {
+    switch (c) {
+    case HotCornerPosition::TopLeft: return L"top-left";
+    case HotCornerPosition::TopRight: return L"top-right";
+    case HotCornerPosition::BottomLeft: return L"bottom-left";
+    case HotCornerPosition::BottomRight: return L"bottom-right";
+    default: return L"off";
+    }
+}
+
+std::wstring Config::CornerLabel(HotCornerPosition c) {
+    switch (c) {
+    case HotCornerPosition::TopLeft: return L"Sol üst";
+    case HotCornerPosition::TopRight: return L"Sağ üst";
+    case HotCornerPosition::BottomLeft: return L"Sol alt";
+    case HotCornerPosition::BottomRight: return L"Sağ alt";
+    default: return L"Kapalı";
+    }
+}
 
 std::wstring Config::DefaultConfigPath() {
     wchar_t appdata[MAX_PATH]{};
@@ -102,7 +134,17 @@ std::wstring Config::DefaultConfigPath() {
 AppConfig Config::Load() {
     AppConfig cfg;
     cfg.configPath = DefaultConfigPath();
-    ApplyDefaultFileIfMissing(cfg.configPath);
+    if (GetFileAttributesW(cfg.configPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        WriteDefaultConfig(cfg.configPath);
+        // Also copy beside exe if present
+        wchar_t module[MAX_PATH]{};
+        GetModuleFileNameW(nullptr, module, MAX_PATH);
+        std::wstring dir(module);
+        auto slash = dir.find_last_of(L"\\/");
+        if (slash != std::wstring::npos) {
+            CopyFileW((dir.substr(0, slash + 1) + L"config.default.ini").c_str(), cfg.configPath.c_str(), TRUE);
+        }
+    }
 
     std::wifstream in(cfg.configPath);
     if (!in) return cfg;
@@ -121,13 +163,17 @@ AppConfig Config::Load() {
         auto key = ToLower(Trim(line.substr(0, eq)));
         auto val = Trim(line.substr(eq + 1));
 
-        if (section == L"hotkey") {
-            if (key == L"modifiers") cfg.hotkey.modifiers = ParseModifiers(val);
-            else if (key == L"key") cfg.hotkey.vk = ParseKey(val);
+        if (section == L"spotlight" || section == L"hotkey") {
+            if (key == L"modifiers") cfg.spotlightHotkey.modifiers = ParseModifiers(val);
+            else if (key == L"key") cfg.spotlightHotkey.vk = ParseKey(val);
+        } else if (section == L"hotcorner") {
+            if (key == L"corner") cfg.hotCorner.corner = ParseCorner(val);
+            else if (key == L"threshold_px" || key == L"threshold") cfg.hotCorner.thresholdPx = (std::max)(1, _wtoi(val.c_str()));
+            else if (key == L"delay_ms") cfg.hotCorner.delayMs = (std::max)(0, _wtoi(val.c_str()));
+            else if (key == L"cooldown_ms") cfg.hotCorner.cooldownMs = (std::max)(0, _wtoi(val.c_str()));
         } else if (section == L"ui") {
             if (key == L"columns") cfg.ui.columns = (std::max)(3, _wtoi(val.c_str()));
             else if (key == L"rows") cfg.ui.rows = (std::max)(2, _wtoi(val.c_str()));
-            else if (key == L"show_all_monitors") cfg.ui.showAllMonitors = (_wtoi(val.c_str()) != 0);
         }
     }
     return cfg;
@@ -138,13 +184,17 @@ bool Config::Save(const AppConfig& cfg) {
     std::wofstream out(cfg.configPath);
     if (!out) return false;
     out << L"; Orbit yapılandırması\n"
-        << L"[hotkey]\n"
-        << L"modifiers=" << ModifiersToString(cfg.hotkey.modifiers) << L"\n"
-        << L"key=" << KeyToString(cfg.hotkey.vk) << L"\n\n"
+        << L"[spotlight]\n"
+        << L"modifiers=" << ModifiersToString(cfg.spotlightHotkey.modifiers) << L"\n"
+        << L"key=" << KeyToString(cfg.spotlightHotkey.vk) << L"\n\n"
+        << L"[hotcorner]\n"
+        << L"corner=" << CornerToString(cfg.hotCorner.corner) << L"\n"
+        << L"threshold_px=" << cfg.hotCorner.thresholdPx << L"\n"
+        << L"delay_ms=" << cfg.hotCorner.delayMs << L"\n"
+        << L"cooldown_ms=" << cfg.hotCorner.cooldownMs << L"\n\n"
         << L"[ui]\n"
         << L"columns=" << cfg.ui.columns << L"\n"
-        << L"rows=" << cfg.ui.rows << L"\n"
-        << L"show_all_monitors=" << (cfg.ui.showAllMonitors ? 1 : 0) << L"\n";
+        << L"rows=" << cfg.ui.rows << L"\n";
     return true;
 }
 

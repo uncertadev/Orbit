@@ -1,7 +1,34 @@
 #include "Acrylic.h"
 
+#include <dwmapi.h>
+
 namespace orbit {
 namespace {
+
+#ifndef DWMWA_WINDOW_CORNER_PREFERENCE
+#define DWMWA_WINDOW_CORNER_PREFERENCE 33
+#endif
+#ifndef DWMWCP_ROUND
+#define DWMWCP_DONOTROUND 1
+#define DWMWCP_ROUND 2
+#define DWMWCP_ROUNDSMALL 3
+#endif
+#ifndef DWMWA_SYSTEMBACKDROP_TYPE
+#define DWMWA_SYSTEMBACKDROP_TYPE 38
+#endif
+#ifndef DWMSBT_TRANSIENTWINDOW
+#define DWMSBT_AUTO 0
+#define DWMSBT_NONE 1
+#define DWMSBT_MAINWINDOW 2
+#define DWMSBT_TRANSIENTWINDOW 3
+#define DWMSBT_TABBEDWINDOW 4
+#endif
+#ifndef DWMWA_BORDER_COLOR
+#define DWMWA_BORDER_COLOR 34
+#endif
+#ifndef DWMWA_COLOR_NONE
+#define DWMWA_COLOR_NONE 0xFFFFFFFE
+#endif
 
 enum ACCENT_STATE {
     ACCENT_DISABLED = 0,
@@ -41,7 +68,6 @@ bool ApplyAccent(HWND hwnd, ACCENT_STATE state, BYTE alpha, COLORREF tintRgb) {
     auto fn = GetSetWindowCompositionAttribute();
     if (!fn) return false;
 
-    // GradientColor is ABGR
     DWORD color = (static_cast<DWORD>(alpha) << 24) |
                   (GetRValue(tintRgb) << 0) |
                   (GetGValue(tintRgb) << 8) |
@@ -49,7 +75,7 @@ bool ApplyAccent(HWND hwnd, ACCENT_STATE state, BYTE alpha, COLORREF tintRgb) {
 
     ACCENT_POLICY policy{};
     policy.AccentState = state;
-    policy.AccentFlags = 2;  // draw all borders
+    policy.AccentFlags = 2;
     policy.GradientColor = color;
 
     WINDOWCOMPOSITIONATTRIBDATA data{};
@@ -61,13 +87,29 @@ bool ApplyAccent(HWND hwnd, ACCENT_STATE state, BYTE alpha, COLORREF tintRgb) {
 
 }  // namespace
 
-bool EnableAcrylicBlur(HWND hwnd, BYTE alpha, COLORREF tintRgb) {
-    // Prefer acrylic; fall back to classic blur.
-    if (ApplyAccent(hwnd, ACCENT_ENABLE_ACRYLICBLURBEHIND, alpha, tintRgb)) return true;
-    return ApplyAccent(hwnd, ACCENT_ENABLE_BLURBEHIND, alpha, tintRgb);
+bool EnableRoundedCorners(HWND hwnd) {
+    int pref = DWMWCP_ROUND;
+    return SUCCEEDED(DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &pref, sizeof(pref)));
 }
 
-bool DisableAcrylicBlur(HWND hwnd) {
+bool EnableGlassEffect(HWND hwnd) {
+    EnableRoundedCorners(hwnd);
+
+    COLORREF border = RGB(220, 230, 240);
+    DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &border, sizeof(border));
+
+    // Acrylic blur behind — HWND/D2D ile güvenilir cam hissi
+    // (SYSTEMBACKDROP + D2D bazen boş panel gibi görünür)
+    if (ApplyAccent(hwnd, ACCENT_ENABLE_ACRYLICBLURBEHIND, 140, RGB(28, 32, 40))) return true;
+    if (ApplyAccent(hwnd, ACCENT_ENABLE_BLURBEHIND, 160, RGB(24, 28, 36))) return true;
+
+    int backdrop = DWMSBT_TRANSIENTWINDOW;
+    return SUCCEEDED(DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(backdrop)));
+}
+
+bool DisableGlassEffect(HWND hwnd) {
+    int backdrop = DWMSBT_NONE;
+    DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(backdrop));
     return ApplyAccent(hwnd, ACCENT_DISABLED, 0, RGB(0, 0, 0));
 }
 

@@ -12,11 +12,8 @@ bool AcquireSingleInstance() {
     g_singleInstance = CreateMutexW(nullptr, TRUE, L"Local\\OrbitLaunchPadSingleton");
     if (!g_singleInstance) return false;
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        // Signal existing instance by finding window and showing it — best effort
         HWND existing = FindWindowW(L"OrbitOverlayWindow", L"Orbit");
-        if (existing) {
-            PostMessageW(existing, WM_HOTKEY, 1, 0);
-        }
+        if (existing) PostMessageW(existing, WM_HOTKEY, 1, 0);
         return false;
     }
     return true;
@@ -33,7 +30,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         return 0;
     }
 
-    // Common controls for tray / menus
     INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_WIN95_CLASSES};
     InitCommonControlsEx(&icc);
 
@@ -44,9 +40,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         CoUninitialize();
         return 1;
     }
-
-    // Open once on first launch so the user sees it immediately when testing
-    app.ShowLauncher();
 
     int code = app.Run();
 

@@ -4,7 +4,9 @@
 
 namespace orbit {
 
-bool EnableAcrylicBlur(HWND hwnd, BYTE alpha, COLORREF tintRgb);
-bool DisableAcrylicBlur(HWND hwnd);
+// Cam / frosted glass: Win11 system backdrop + acrylic blur
+bool EnableGlassEffect(HWND hwnd);
+bool DisableGlassEffect(HWND hwnd);
+bool EnableRoundedCorners(HWND hwnd);
 
 }  // namespace orbit

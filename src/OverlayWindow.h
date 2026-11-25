@@ -2,7 +2,9 @@
 
 #include "AppItem.h"
 #include "Config.h"
+#include "HotCorner.h"
 #include "IconCache.h"
+#include "SpotlightWindow.h"
 
 namespace orbit {
 
@@ -16,49 +18,61 @@ public:
 
     void ShowLauncher();
     void HideLauncher();
+    void ShowSpotlight();
     bool IsVisible() const { return visible_; }
 
-private:
-    static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
-    LRESULT HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam);
+    static constexpr UINT kHotkeyId = 1;
+    static constexpr UINT kTrayId = 1;
+    static constexpr UINT kTimerHotCorner = 2;
+    static constexpr UINT WM_TRAY = WM_APP + 1;
 
-    bool CreateUiWindow();
+private:
+    static LRESULT CALLBACK PanelProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
+    static LRESULT CALLBACK BackdropProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
+    static void HotCornerThunk(void* ctx);
+    LRESULT HandlePanelMessage(UINT msg, WPARAM wParam, LPARAM lParam);
+
+    bool CreateWindows();
     bool CreateDeviceResources();
     void DiscardDeviceResources();
     void OnResize(UINT width, UINT height);
     void Render();
     void Layout();
 
-    void RescanApps();
+    void ReloadLibrary();
+    void PersistLibrary();
     void ApplyFilter();
     void LaunchItem(const AppItem& item);
     void OpenFolder(AppItem* folder);
     void CloseFolder();
+    void PromptAddItem();
+    void RemoveItem(AppItem* item);
+    void CycleHotCorner();
 
     AppItem* HitTestItem(float x, float y);
     int HitTestPageDot(float x, float y);
     bool HitTestSearch(float x, float y) const;
+    bool HitTestAddButton(float x, float y) const;
 
     void EnsureHotkey(bool enable);
     void AddTrayIcon();
     void RemoveTrayIcon();
     void ShowTrayMenu();
+    void ShowItemContextMenu(AppItem* item, POINT screenPt);
 
     void OnChar(wchar_t ch);
     void OnKeyDown(WPARAM vk);
     void ClampPage();
 
-public:
-    static constexpr UINT kHotkeyId = 1;
-    static constexpr UINT kTrayId = 1;
-    static constexpr UINT WM_TRAY = WM_APP + 1;
-
-private:
     HINSTANCE instance_ = nullptr;
     HWND hwnd_ = nullptr;
+    HWND hwndBackdrop_ = nullptr;
     AppConfig config_{};
     bool visible_ = false;
     bool trackingMouse_ = false;
+
+    HotCornerMonitor hotCorner_;
+    SpotlightWindow spotlight_;
 
     ComPtr<ID2D1Factory> d2dFactory_;
     ComPtr<IDWriteFactory> dwriteFactory_;
@@ -77,6 +91,7 @@ private:
 
     std::vector<AppItem> allApps_;
     std::vector<AppItem*> filtered_;
+    AppItem addButton_{};
     std::wstring query_;
     bool searchFocused_ = true;
     int currentPage_ = 0;
@@ -86,7 +101,12 @@ private:
     D2D1_RECT_F searchRect_{};
     D2D1_RECT_F gridRect_{};
     D2D1_RECT_F folderPanelRect_{};
+    D2D1_RECT_F addButtonRect_{};
     float pageAnim_ = 0.f;
+
+    static constexpr int kPanelW = 980;
+    static constexpr int kPanelH = 680;
+    static constexpr UINT_PTR kTimerRender = 1;
 };
 
 }  // namespace orbit

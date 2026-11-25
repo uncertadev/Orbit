@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(Orbit VERSION 0.1.0 LANGUAGES CXX)
+project(Orbit VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,7 +9,10 @@ add_executable(Orbit WIN32
     src/main.cpp
     src/Config.cpp
     src/Acrylic.cpp
-    src/AppScanner.cpp
+    src/AppLibrary.cpp
+    src/HotCorner.cpp
+    src/SearchEngine.cpp
+    src/SpotlightWindow.cpp
     src/IconCache.cpp
     src/OverlayWindow.cpp
 )
@@ -38,13 +41,13 @@ target_link_libraries(Orbit PRIVATE
     oleaut32
     uuid
     comctl32
+    comdlg32
     shlwapi
     gdi32
     user32
     advapi32
 )
 
-# Copy default config next to the binary for convenience
 add_custom_command(TARGET Orbit POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_SOURCE_DIR}/config.default.ini"

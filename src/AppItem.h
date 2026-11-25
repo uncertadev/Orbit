@@ -10,6 +10,7 @@ struct AppItem {
     std::wstring iconPath;     // path used for icon extraction
     std::wstring workingDir;
     bool isFolder = false;
+    bool isAddButton = false;
     std::vector<AppItem> children;
 
     // Layout (filled each frame / layout pass)
