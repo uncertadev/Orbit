@@ -12,6 +12,7 @@ struct AppItem {
     bool isFolder = false;
     bool isAddButton = false;
     std::vector<AppItem> children;
+    int gridSlot = -1;  // mutlak grid hücresi (boşluk bırakılabilir)
 
     // Layout (filled each frame / layout pass)
     D2D1_RECT_F bounds{};

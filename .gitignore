@@ -10,6 +10,7 @@
 *.ilk
 *.obj
 *.exe
+!dist/OrbitSetup-*.exe
 !docs/**
 .DS_Store
 Thumbs.db

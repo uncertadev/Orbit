@@ -1,0 +1,4 @@
+#include "../src/resource.h"
+
+IDI_ORBIT     ICON   "../assets/orbit.ico"
+IDR_ORBIT_PNG RCDATA "../assets/orbit-icon.png"

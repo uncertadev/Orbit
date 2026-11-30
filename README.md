@@ -61,6 +61,7 @@ Tepsi menüsünden köşeyi sırayla değiştirebilirsin. Köşeye tekrar gelinc
 - LaunchPad sağ üst **⚙** → Ayarlar (köşe, simge boyutu, config.ini)
 - Tepsi menüsü → Ayarlar
 - LaunchPad içinde **Ekle** veya `.lnk`/`.exe`/klasör sürükle
+- Explorer sağ tık → **Orbit'e Ekle** (`Orbit.exe --register-shell` ile; bkz. `installer/`)
 - Sağ tık → Orbit'ten kaldır / gruba taşı
 
 ## Mimari

@@ -12,8 +12,8 @@ void HotCornerMonitor::SetCallback(TriggerFn fn, void* ctx) {
 }
 
 void HotCornerMonitor::Start(HWND hwnd, UINT timerId) {
-    if (cfg_.corner == HotCornerPosition::Disabled) return;
-    SetTimer(hwnd, timerId, 16, nullptr);  // ~60 Hz
+    if (!cfg_.AnyCorner()) return;
+    SetTimer(hwnd, timerId, 16, nullptr);
 }
 
 void HotCornerMonitor::Stop(HWND hwnd, UINT timerId) {
@@ -22,28 +22,27 @@ void HotCornerMonitor::Stop(HWND hwnd, UINT timerId) {
 
 void HotCornerMonitor::NotifyClosed() {
     cooldownUntil_ = GetTickCount() + static_cast<DWORD>(cfg_.cooldownMs);
-    wasInCorner_ = true;  // require leaving corner before retrigger
+    wasInCorner_ = true;
     cornerEnterTick_ = 0;
 }
 
 bool HotCornerMonitor::IsInCorner(POINT pt, const RECT& mon) const {
+    if (!cfg_.AnyCorner()) return false;
     const int t = cfg_.thresholdPx;
     const bool left = pt.x <= mon.left + t;
     const bool right = pt.x >= mon.right - 1 - t;
     const bool top = pt.y <= mon.top + t;
     const bool bottom = pt.y >= mon.bottom - 1 - t;
 
-    switch (cfg_.corner) {
-    case HotCornerPosition::TopLeft: return left && top;
-    case HotCornerPosition::TopRight: return right && top;
-    case HotCornerPosition::BottomLeft: return left && bottom;
-    case HotCornerPosition::BottomRight: return right && bottom;
-    default: return false;
-    }
+    if (cfg_.Has(HotCornerBit::TopLeft) && left && top) return true;
+    if (cfg_.Has(HotCornerBit::TopRight) && right && top) return true;
+    if (cfg_.Has(HotCornerBit::BottomLeft) && left && bottom) return true;
+    if (cfg_.Has(HotCornerBit::BottomRight) && right && bottom) return true;
+    return false;
 }
 
 void HotCornerMonitor::OnTimer() {
-    if (cfg_.corner == HotCornerPosition::Disabled || !callback_) return;
+    if (!cfg_.AnyCorner() || !callback_) return;
 
     POINT pt{};
     GetCursorPos(&pt);
@@ -61,10 +60,7 @@ void HotCornerMonitor::OnTimer() {
     }
 
     if (now < cooldownUntil_) return;
-    if (wasInCorner_ && cornerEnterTick_ == 0) {
-        // Still in corner from previous trigger — wait until leave
-        return;
-    }
+    if (wasInCorner_ && cornerEnterTick_ == 0) return;
 
     if (cornerEnterTick_ == 0) cornerEnterTick_ = now;
 
