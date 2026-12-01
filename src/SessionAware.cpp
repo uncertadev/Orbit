@@ -17,8 +17,18 @@ namespace {
 
 bool IsScreensaverRunning() {
     BOOL running = FALSE;
-    if (!SystemParametersInfoW(SPI_GETSCREENSAVERRUNNING, 0, &running, 0)) return false;
-    return running == TRUE;
+    if (SystemParametersInfoW(SPI_GETSCREENSAVERRUNNING, 0, &running, 0) && running) return true;
+
+    // SPI bazen SS başlangıcında gecikir; ön plandaki SS sınıfını da kontrol et
+    HWND fg = GetForegroundWindow();
+    if (!fg) return false;
+    wchar_t cls[256]{};
+    if (!GetClassNameW(fg, cls, 256) || !cls[0]) return false;
+    // "WindowsScreenSaverClass", "ScreenSaverClass", …
+    for (wchar_t* p = cls; *p; ++p) {
+        if (*p >= L'A' && *p <= L'Z') *p = static_cast<wchar_t>(*p - L'A' + L'a');
+    }
+    return wcsstr(cls, L"screensaver") != nullptr;
 }
 
 bool IsNotificationStateBlocking() {

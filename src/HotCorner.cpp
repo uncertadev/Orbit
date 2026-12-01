@@ -1,5 +1,7 @@
 #include "HotCorner.h"
 
+#include "SessionAware.h"
+
 namespace orbit {
 
 void HotCornerMonitor::Configure(const HotCornerConfig& cfg) {
@@ -43,6 +45,14 @@ bool HotCornerMonitor::IsInCorner(POINT pt, const RECT& mon) const {
 
 void HotCornerMonitor::OnTimer() {
     if (!cfg_.AnyCorner() || !callback_) return;
+
+    // Ekran koruyucu / kilit / tam ekran: imleç (0,0)=sol üste sıçrayabilir → sahte tetik.
+    // wasInCorner_=true: blok kalkınca köşede kalmış imleçle hemen açılmasın.
+    if (SessionAware::ShouldBlock()) {
+        wasInCorner_ = true;
+        cornerEnterTick_ = 0;
+        return;
+    }
 
     POINT pt{};
     GetCursorPos(&pt);
