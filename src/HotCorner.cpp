@@ -43,12 +43,12 @@ bool HotCornerMonitor::IsInCorner(POINT pt, const RECT& mon) const {
     return false;
 }
 
-void HotCornerMonitor::OnTimer() {
+void HotCornerMonitor::OnTimer(bool launcherVisible) {
     if (!cfg_.AnyCorner() || !callback_) return;
 
-    // Ekran koruyucu / kilit / tam ekran: imleç (0,0)=sol üste sıçrayabilir → sahte tetik.
-    // wasInCorner_=true: blok kalkınca köşede kalmış imleçle hemen açılmasın.
-    if (SessionAware::ShouldBlock()) {
+    // Kapalıyken SS/kilit/tam ekran: imleç (0,0) sol üstü tetiklemesin.
+    // Açıkken bloklama — köşeye tekrar gelince kapanabilsin.
+    if (!launcherVisible && SessionAware::ShouldBlock()) {
         wasInCorner_ = true;
         cornerEnterTick_ = 0;
         return;

@@ -12,7 +12,8 @@ public:
     void SetCallback(TriggerFn fn, void* ctx);
     void Start(HWND messageHwnd, UINT timerId);
     void Stop(HWND messageHwnd, UINT timerId);
-    void OnTimer();
+    // launcherVisible=true iken SS/kilit bloğu uygulanmaz — köşeyle kapatılabilsin
+    void OnTimer(bool launcherVisible = false);
     void NotifyClosed();  // cooldown after LaunchPad closes
 
 private:

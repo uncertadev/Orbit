@@ -303,9 +303,9 @@ LRESULT OverlayWindow::HandlePanelMessage(UINT msg, WPARAM wParam, LPARAM lParam
         }
         if (wParam == kTimerHotCorner) {
             // LaunchPad açıkken de dinle — köşeye tekrar gelince kapansın.
-            // ShouldBlock (SS/kilit/tam ekran) HotCorner::OnTimer içinde de ele alınır.
+            // Kapalıyken ShouldBlock (SS/kilit) HotCorner içinde; açıkken kapatmaya izin var.
             if (!spotlight_.IsVisible() && !suppressBackdropClose_) {
-                hotCorner_.OnTimer();
+                hotCorner_.OnTimer(visible_ || animating_);
             }
             return 0;
         }

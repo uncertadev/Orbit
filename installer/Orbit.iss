@@ -2,7 +2,7 @@
 ; Derleme: ISCC.exe installer\Orbit.iss
 
 #define MyAppName "Orbit"
-#define MyAppVersion "0.2.15"
+#define MyAppVersion "0.2.16"
 #define MyAppPublisher "Orbit"
 #define MyAppExeName "Orbit.exe"
 #define MyAppURL "https://github.com/orbit-launcher"
