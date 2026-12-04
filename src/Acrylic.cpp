@@ -123,4 +123,35 @@ bool DisableGlassEffect(HWND hwnd) {
     return ApplyAccent(hwnd, ACCENT_DISABLED, 0, RGB(0, 0, 0));
 }
 
+#ifndef DWMWA_CLOAK
+#define DWMWA_CLOAK 13
+#endif
+#ifndef DWMWA_TRANSITIONS_FORCEDISABLED
+#define DWMWA_TRANSITIONS_FORCEDISABLED 3
+#endif
+
+void ForceVanishWindow(HWND hwnd) {
+    if (!hwnd || !IsWindow(hwnd)) return;
+    BOOL noTransition = TRUE;
+    DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &noTransition, sizeof(noTransition));
+    DisableGlassEffect(hwnd);
+    BOOL cloak = TRUE;
+    DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, &cloak, sizeof(cloak));
+    const LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    if (ex & WS_EX_LAYERED) SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA);
+    if (HRGN rgn = CreateRectRgn(0, 0, 0, 0)) SetWindowRgn(hwnd, rgn, TRUE);
+    SetWindowPos(hwnd, HWND_BOTTOM, -32000, -32000, 1, 1,
+                 SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOSENDCHANGING);
+    ShowWindow(hwnd, SW_HIDE);
+}
+
+void PrepareWindowForShow(HWND hwnd) {
+    if (!hwnd || !IsWindow(hwnd)) return;
+    BOOL cloak = FALSE;
+    DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, &cloak, sizeof(cloak));
+    BOOL noTransition = FALSE;
+    DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &noTransition, sizeof(noTransition));
+    SetWindowRgn(hwnd, nullptr, TRUE);
+}
+
 }  // namespace orbit

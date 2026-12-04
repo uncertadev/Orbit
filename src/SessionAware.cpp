@@ -2,6 +2,7 @@
 
 #include <dwmapi.h>
 #include <shellapi.h>
+#include <shobjidl.h>
 #include <shobjidl_core.h>
 #include <wrl/client.h>
 
@@ -109,10 +110,28 @@ HANDLE g_regStop = nullptr;
 HANDLE g_regThread = nullptr;
 LONG g_switchLock = 0;
 HWINEVENTHOOK g_cloakHook = nullptr;
+HWINEVENTHOOK g_switcherHook = nullptr;
 
 void EnsureVdManager() {
     if (g_vdManager) return;
     CoCreateInstance(kClsidVirtualDesktopManager, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&g_vdManager));
+}
+
+void ExcludeFromTaskbar(HWND hwnd) {
+    ComPtr<ITaskbarList> tb;
+    if (FAILED(CoCreateInstance(CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&tb)))) return;
+    if (FAILED(tb->HrInit())) return;
+    tb->DeleteTab(hwnd);
+}
+
+// WS_EX_TOOLWINDOW → Explorer tüm sanal masaüstlerinde gösterir; affinity bozulur.
+void StripToolWindowStyle(HWND hwnd) {
+    const LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    if ((ex & WS_EX_TOOLWINDOW) == 0) return;
+    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex & ~WS_EX_TOOLWINDOW);
+    SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    ExcludeFromTaskbar(hwnd);
 }
 
 void NotifySwitch() {
@@ -128,6 +147,13 @@ bool WindowCloaked(HWND hwnd) {
     return cloaked != 0;
 }
 
+bool IsHotkeySwitcher(HWND hwnd) {
+    if (!hwnd) return false;
+    wchar_t cls[64]{};
+    if (!GetClassNameW(hwnd, cls, 64)) return false;
+    return _wcsicmp(cls, L"VirtualDesktopHotkeySwitcher") == 0;
+}
+
 void CALLBACK CloakWinEvent(HWINEVENTHOOK, DWORD event, HWND hwnd, LONG idObject, LONG, DWORD, DWORD) {
     if (event != EVENT_OBJECT_CLOAKED || idObject != OBJID_WINDOW || !hwnd) return;
     for (int i = 0; i < g_boundCount; ++i) {
@@ -136,6 +162,15 @@ void CALLBACK CloakWinEvent(HWINEVENTHOOK, DWORD event, HWND hwnd, LONG idObject
             return;
         }
     }
+}
+
+// Win+Ctrl+←/→ : shell switcher penceresi tuşa basılır basılmaz oluşur (~200ms erken)
+void CALLBACK SwitcherWinEvent(HWINEVENTHOOK, DWORD event, HWND hwnd, LONG idObject, LONG, DWORD, DWORD) {
+    if (idObject != OBJID_WINDOW || !hwnd) return;
+    if (event != EVENT_OBJECT_SHOW && event != EVENT_OBJECT_CREATE) return;
+    if (!IsHotkeySwitcher(hwnd)) return;
+    if (g_boundCount <= 0) return;
+    NotifySwitch();
 }
 
 DWORD WINAPI RegWatchThread(LPVOID) {
@@ -163,8 +198,8 @@ DWORD WINAPI RegWatchThread(LPVOID) {
         RegCloseKey(key);
         if (wr != WAIT_OBJECT_0) break;
 
-        for (int i = 0; i < 15; ++i) {
-            if (WaitForSingleObject(g_regStop, 30) != WAIT_TIMEOUT) return 0;
+        for (int i = 0; i < 40; ++i) {
+            if (WaitForSingleObject(g_regStop, 5) != WAIT_TIMEOUT) return 0;
             GUID now{};
             if (!ReadCurrentDesktopId(&now)) continue;
             if (!g_havePinnedId) {
@@ -213,6 +248,9 @@ bool StartDesktopSwitchWatch(HWND notifyHwnd, UINT msg) {
     PinDesktopSentinel();
     g_cloakHook = SetWinEventHook(EVENT_OBJECT_CLOAKED, EVENT_OBJECT_CLOAKED, nullptr, CloakWinEvent, GetCurrentProcessId(),
                                   0, WINEVENT_OUTOFCONTEXT);
+    // Sistem genelinde — hotkey switcher bizim process'te değil
+    g_switcherHook = SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_SHOW, nullptr, SwitcherWinEvent, 0, 0,
+                                     WINEVENT_OUTOFCONTEXT);
     g_regStop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     if (g_regStop) g_regThread = CreateThread(nullptr, 0, RegWatchThread, nullptr, 0, nullptr);
     return true;
@@ -223,6 +261,10 @@ void StopDesktopSwitchWatch() {
     if (g_cloakHook) {
         UnhookWinEvent(g_cloakHook);
         g_cloakHook = nullptr;
+    }
+    if (g_switcherHook) {
+        UnhookWinEvent(g_switcherHook);
+        g_switcherHook = nullptr;
     }
     g_boundCount = 0;
     g_vdManager.Reset();
@@ -239,12 +281,29 @@ void PinDesktopSentinel() {
     g_havePinnedId = ReadCurrentDesktopId(&g_pinnedDesktopId);
 }
 
+void ClearBoundWindows() {
+    g_boundCount = 0;
+}
+
 void BindWindowToCurrentDesktop(HWND hwnd) {
     if (!hwnd || !IsWindow(hwnd)) return;
     EnsureVdManager();
+
+    // TOOLWINDOW kaldır → tek VD'ye bağlanabilir; taskbar için DeleteTab
+    StripToolWindowStyle(hwnd);
+    ExcludeFromTaskbar(hwnd);
+
     GUID id{};
     if (ReadCurrentDesktopId(&id) && g_vdManager) {
+        // TOPMOST pencereler MoveWindowToDesktop'u yok sayabiliyor → geçici düşür
+        const bool topmost = (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+        if (topmost) {
+            SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
         g_vdManager->MoveWindowToDesktop(hwnd, id);
+        if (topmost) {
+            SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
     }
     // Takip listesi (cloak / IsWindowOnCurrentVirtualDesktop)
     for (int i = 0; i < g_boundCount; ++i) {

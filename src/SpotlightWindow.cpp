@@ -2,6 +2,7 @@
 
 #include "Acrylic.h"
 #include "BrandAssets.h"
+#include "SessionAware.h"
 
 #include <shellapi.h>
 #include <windowsx.h>
@@ -276,29 +277,28 @@ void SpotlightWindow::Show(const std::wstring& initialQuery) {
     posX_ = mon.left + ((mon.right - mon.left) - ww) / 2;
     posY_ = mon.top + static_cast<int>((mon.bottom - mon.top) * 0.16);
 
+    PrepareWindowForShow(hwnd_);
+    PrepareWindowForShow(hwndBackdrop_);
     EnableGlassEffect(hwnd_, theme_);
     Theme::ApplyToWindow(hwnd_);
     visible_ = true;
-    animating_ = true;
+    animating_ = false;
     animatingOut_ = false;
-    uiAnim_ = 0.f;
+    uiAnim_ = 1.f;
     CreateDeviceResources();
     RefreshTheme();
     ShowWindow(hwndBackdrop_, SW_SHOWNA);
-    SetWindowPos(hwnd_, HWND_TOPMOST, posX_, posY_ + static_cast<int>(kUiAnimTravel), ww, wh, SWP_SHOWWINDOW);
+    SetWindowPos(hwnd_, HWND_TOPMOST, posX_, posY_, ww, wh, SWP_SHOWWINDOW);
     ApplyOuterCornerRadius(hwnd_);
     ForceFocus(hwnd_);
-    SetTimer(hwnd_, kTimerAnim, 16, nullptr);
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
-void SpotlightWindow::Hide() {
+void SpotlightWindow::Hide(bool immediate) {
+    (void)immediate;
     if (!visible_ && !animating_) return;
-    if (animatingOut_) return;
     CancelPendingSearch();
-    animating_ = true;
-    animatingOut_ = true;
-    SetTimer(hwnd_, kTimerAnim, 16, nullptr);
+    FinishHide();
 }
 
 void SpotlightWindow::FinishHide() {
@@ -308,9 +308,9 @@ void SpotlightWindow::FinishHide() {
     animatingOut_ = false;
     uiAnim_ = 0.f;
     visible_ = false;
-    ShowWindow(hwnd_, SW_HIDE);
-    ShowWindow(hwndBackdrop_, SW_HIDE);
-    DisableGlassEffect(hwnd_);
+    SessionAware::ClearBoundWindows();
+    ForceVanishWindow(hwnd_);
+    ForceVanishWindow(hwndBackdrop_);
 }
 
 void SpotlightWindow::TickAnim() {

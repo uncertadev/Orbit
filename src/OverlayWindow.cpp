@@ -144,7 +144,7 @@ bool OverlayWindow::Initialize(HINSTANCE instance, const AppConfig& config) {
     hotCorner_.SetCallback(&OverlayWindow::HotCornerThunk, this);
     hotCorner_.Start(hwnd_, kTimerHotCorner);
     SessionAware::StartDesktopSwitchWatch(hwnd_, WM_DESKTOP_SWITCH);
-    SetTimer(hwnd_, kTimerDesktop, 50, nullptr);
+    SetTimer(hwnd_, kTimerDesktop, 16, nullptr);
     return true;
 }
 
@@ -238,10 +238,14 @@ LRESULT OverlayWindow::HandlePanelMessage(UINT msg, WPARAM wParam, LPARAM lParam
         return 0;
     }
     case WM_DESKTOP_SWITCH: {
-        // Sanal masaüstü değişti — LaunchPad / Spotlight / Prompt diyalogları
+        // Sanal masaüstü değişti — DWM cam silüeti yeni VD'ye sızmasın
         suppressBackdropClose_ = false;
         CloseOpenPrompts();
-        if (spotlight_.IsVisible()) spotlight_.Hide();
+        if (spotlight_.IsVisible()) spotlight_.Hide(true);
+        else {
+            ForceVanishWindow(spotlight_.Hwnd());
+            ForceVanishWindow(spotlight_.HwndBackdrop());
+        }
         settingsOpen_ = false;
         openFolder_ = nullptr;
         modalAnim_ = 0.f;
@@ -252,6 +256,9 @@ LRESULT OverlayWindow::HandlePanelMessage(UINT msg, WPARAM wParam, LPARAM lParam
             if (GetCapture() == hwnd_) ReleaseCapture();
             ClearDragState();
             FinishHide();
+        } else {
+            ForceVanishWindow(hwnd_);
+            ForceVanishWindow(hwndBackdrop_);
         }
         SessionAware::PinDesktopSentinel();  // yeni masaüstüne sabitle (tekrar tetiklenmesin)
         return 0;
@@ -297,7 +304,8 @@ LRESULT OverlayWindow::HandlePanelMessage(UINT msg, WPARAM wParam, LPARAM lParam
         }
         if (wParam == kTimerDesktop) {
             if ((visible_ || animating_ || spotlight_.IsVisible()) && SessionAware::IsDesktopSentinelCloaked()) {
-                PostMessageW(hwnd_, WM_DESKTOP_SWITCH, 0, 0);
+                // Aynı UI thread — PostMessage kuyruk gecikmesi olmasın
+                SendMessageW(hwnd_, WM_DESKTOP_SWITCH, 0, 0);
             }
             return 0;
         }
@@ -651,6 +659,8 @@ void OverlayWindow::ShowLauncher() {
 
     ApplyPanelSize();
 
+    PrepareWindowForShow(hwnd_);
+    PrepareWindowForShow(hwndBackdrop_);
     EnableGlassEffect(hwnd_, theme_);
     DragAcceptFiles(hwnd_, TRUE);
 
@@ -660,8 +670,8 @@ void OverlayWindow::ShowLauncher() {
     CloseCtxMenu();
     ClearDragState();
     scrollOffsetY_ = 0.f;
-    uiAnim_ = 0.f;
-    animating_ = true;
+    uiAnim_ = 1.f;
+    animating_ = false;
     animatingOut_ = false;
     ApplyFilter();
     CreateDeviceResources();
@@ -671,21 +681,19 @@ void OverlayWindow::ShowLauncher() {
     ShowWindow(hwndBackdrop_, SW_SHOWNA);
     modalAnim_ = 0.f;
     modalClosing_ = false;
-    SetWindowPos(hwnd_, HWND_TOPMOST, panelX_, panelY_ + static_cast<int>(kUiAnimTravel), panelW_, panelH_,
-                 SWP_SHOWWINDOW);
+    SetWindowPos(hwnd_, HWND_TOPMOST, panelX_, panelY_, panelW_, panelH_, SWP_SHOWWINDOW);
     ApplyOuterCornerRadius(hwnd_);
-    // Tek sanal masaüstüne bağla — kaydırınca DWM cloaked eder / registry değişir
+    // TOOLWINDOW kaldırılıp tek VD'ye bağlanır — tüm masaüstlerinde gölge bırakmaz
     SessionAware::BindWindowToCurrentDesktop(hwndBackdrop_);
     SessionAware::BindWindowToCurrentDesktop(hwnd_);
     ForceFocus(hwnd_);
-    EnsureAnimTimer();
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
 void OverlayWindow::HideLauncher(bool immediate) {
+    (void)immediate;
     if (suppressBackdropClose_) return;
     if (!visible_ && !animating_) return;
-    if (!immediate && animatingOut_) return;
     KillTimer(hwnd_, kTimerLongPress);
     if (GetCapture() == hwnd_) ReleaseCapture();
     ClearDragState();
@@ -694,13 +702,7 @@ void OverlayWindow::HideLauncher(bool immediate) {
     settingsOpen_ = false;
     modalAnim_ = 0.f;
     modalClosing_ = false;
-    if (immediate) {
-        FinishHide();
-        return;
-    }
-    animating_ = true;
-    animatingOut_ = true;
-    EnsureAnimTimer();
+    FinishHide();
 }
 
 void OverlayWindow::FinishHide() {
@@ -713,9 +715,10 @@ void OverlayWindow::FinishHide() {
     visible_ = false;
     openFolder_ = nullptr;
     settingsOpen_ = false;
-    ShowWindow(hwnd_, SW_HIDE);
-    ShowWindow(hwndBackdrop_, SW_HIDE);
-    DisableGlassEffect(hwnd_);
+    // ForceVanish DWMWA_CLOAK kullanır; bağlı listede kalırsa sahte WM_DESKTOP_SWITCH üretir
+    SessionAware::ClearBoundWindows();
+    ForceVanishWindow(hwnd_);
+    ForceVanishWindow(hwndBackdrop_);
     hotCorner_.NotifyClosed();
 }
 
@@ -2062,8 +2065,12 @@ void OverlayWindow::OnChar(wchar_t ch) {
     // Klavye girişi → Spotlight (yazılan karakterle)
     std::wstring initial(1, ch);
     HideLauncher();
+    if (SessionAware::ShouldBlock()) return;
+    SessionAware::PinDesktopSentinel();
     spotlight_.SetApps(&allApps_);
     spotlight_.Show(initial);
+    SessionAware::BindWindowToCurrentDesktop(spotlight_.Hwnd());
+    SessionAware::BindWindowToCurrentDesktop(spotlight_.HwndBackdrop());
 }
 
 void OverlayWindow::OnKeyDown(WPARAM vk) {

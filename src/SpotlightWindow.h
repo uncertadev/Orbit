@@ -21,7 +21,7 @@ public:
     void SetApps(const std::vector<AppItem>* apps);
 
     void Show(const std::wstring& initialQuery = {});
-    void Hide();
+    void Hide(bool immediate = false);
     void RefreshTheme();
     void SetFontFamily(const std::wstring& family);
     bool IsVisible() const { return visible_ || animating_; }
